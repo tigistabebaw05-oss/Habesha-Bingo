@@ -5,36 +5,55 @@ const authStorage = window.sessionStorage;
 localStorage.removeItem("hulu_token");
 let state = { game:null, ticket:null, called:new Set(), socket:null };
 
+function getPlayerPlayBalance() {
+  if (state.wallet) {
+    if (typeof state.wallet.play_balance !== "undefined" && state.wallet.play_balance !== null) {
+      const num = Number(state.wallet.play_balance);
+      return isNaN(num) ? 0 : num;
+    }
+  }
+  const tgEl = $("tgPlayBalance");
+  if (tgEl && tgEl.textContent) {
+    const parsed = parseFloat(tgEl.textContent.replace(/[^\d.]/g, ""));
+    if (!isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+window.getPlayerPlayBalance = getPlayerPlayBalance;
+
 function updatePlayBalanceDisplay() {
-  const m = getPlayerMainBalance();
-  if (m < 2) {
+  const p = getPlayerPlayBalance();
+  if (p < 2) {
     if ($("tgPlayBalance")) $("tgPlayBalance").textContent = money(0);
     return;
   }
   const count = (typeof selectedCardNumbers !== "undefined" && selectedCardNumbers && selectedCardNumbers.size > 0)
     ? selectedCardNumbers.size
-    : (window.activeRoundCardCount && window.activeRoundCardCount > 0 ? window.activeRoundCardCount : 1);
-  const playBal = Math.max(0, m - (count * 2));
+    : (window.activeRoundCardCount && window.activeRoundCardCount > 0 ? window.activeRoundCardCount : 0);
+  const playBal = Math.max(0, p - (count * 2));
   if ($("tgPlayBalance")) $("tgPlayBalance").textContent = money(playBal);
 }
 window.updatePlayBalanceDisplay = updatePlayBalanceDisplay;
 
-function updateAllBalanceDisplays(mainBal, vipBal) {
-  const m = Number(mainBal || 0);
-  const v = Number(vipBal || 0);
-  if (!state.wallet) state.wallet = { main_balance: m.toFixed(2), vip_balance: v.toFixed(2) };
-  else {
+function updateAllBalanceDisplays(mainBal, playBal, vipBal) {
+  const m = Number(mainBal !== undefined && mainBal !== null ? mainBal : (state.wallet?.main_balance || 0));
+  const p = Number(playBal !== undefined && playBal !== null ? playBal : (state.wallet?.play_balance || 0));
+  const v = Number(vipBal !== undefined && vipBal !== null ? vipBal : (state.wallet?.vip_balance || 0));
+  if (!state.wallet) {
+    state.wallet = { main_balance: m.toFixed(2), play_balance: p.toFixed(2), vip_balance: v.toFixed(2) };
+  } else {
     state.wallet.main_balance = m.toFixed(2);
+    state.wallet.play_balance = p.toFixed(2);
     state.wallet.vip_balance = v.toFixed(2);
   }
-  const str = money(m);
+  const mainStr = money(m);
   const vipStr = money(v);
-  if ($("mainBalance")) $("mainBalance").textContent = str;
-  if ($("tgMainBalance")) $("tgMainBalance").textContent = str;
-  updatePlayBalanceDisplay();
-  if ($("modalMainBalance")) $("modalMainBalance").textContent = str;
+  if ($("mainBalance")) $("mainBalance").textContent = mainStr;
+  if ($("tgMainBalance")) $("tgMainBalance").textContent = mainStr;
+  if ($("modalMainBalance")) $("modalMainBalance").textContent = mainStr;
   if ($("vipBalance")) $("vipBalance").textContent = vipStr;
   if ($("modalVipBalance")) $("modalVipBalance").textContent = vipStr;
+  updatePlayBalanceDisplay();
 }
 window.updateAllBalanceDisplays = updateAllBalanceDisplays;
 
@@ -52,7 +71,7 @@ async function initTelegramSession() {
         authStorage.setItem("hulu_role", res.user.role || "PLAYER");
         authStorage.setItem("hulu_name", res.user.name || "Player");
         state.wallet = res.wallet;
-        updateAllBalanceDisplays(res.wallet?.main_balance, res.wallet?.vip_balance);
+        updateAllBalanceDisplays(res.wallet?.main_balance, res.wallet?.play_balance, res.wallet?.vip_balance);
         await refresh();
         syncAuthUi();
         const bal = Number(res.wallet?.main_balance || 0);
@@ -89,7 +108,7 @@ async function initTelegramSession() {
           authStorage.setItem("hulu_role", data.user?.role || "PLAYER");
           authStorage.setItem("hulu_name", data.user?.name || tgUser.first_name);
           state.wallet = data.wallet;
-          updateAllBalanceDisplays(data.wallet?.main_balance, data.wallet?.vip_balance);
+          updateAllBalanceDisplays(data.wallet?.main_balance, data.wallet?.play_balance, data.wallet?.vip_balance);
           await refresh();
           syncAuthUi();
           const bal = Number(data.wallet?.main_balance || 0);
@@ -342,10 +361,7 @@ async function refresh(){
         return;
       }
       $("loginBtn").textContent=`Hi, ${w.user.name}`;
-      if($("mainBalance")) $("mainBalance").textContent=money(w.wallet?.main_balance);
-      if($("vipBalance")) $("vipBalance").textContent=money(w.wallet?.vip_balance);
-      if($("tgMainBalance")) $("tgMainBalance").textContent=money(w.wallet?.main_balance);
-      updatePlayBalanceDisplay();
+      updateAllBalanceDisplays(w.wallet?.main_balance, w.wallet?.play_balance, w.wallet?.vip_balance);
 
       // Populate KYC name default if empty
       if ($("withdrawAccountNameInput") && !$("withdrawAccountNameInput").value) {
@@ -1805,7 +1821,7 @@ function syncHuluWebApp(overrideNum, overrideList) {
   if (playersEl) playersEl.textContent = `LIVE - ${players} PLAYERS`;
   if (prizeEl) prizeEl.textContent = prize;
 
-  const pCount = parseInt(players || "284", 10) || 284;
+  const pCount = parseInt(players || "286", 10) || 286;
   const selPrizeEl = $("tgCardSelPrize");
   if (selPrizeEl) {
     selPrizeEl.textContent = `${pCount * 8} ETB`;
@@ -1916,7 +1932,7 @@ function animateDerashPrize(targetAmount) {
 }
 
 function updateDerashPrize() {
-  const pCount = parseInt(state.game?.players || ($("tgLivePlayers")?.textContent?.match(/\d+/) ? $("tgLivePlayers").textContent.match(/\d+/)[0] : "284"), 10) || 284;
+  const pCount = parseInt(state.game?.players || ($("tgLivePlayers")?.textContent?.match(/\d+/) ? $("tgLivePlayers").textContent.match(/\d+/)[0] : "286"), 10) || 286;
   const totalDerash = pCount * 8;
   animateDerashPrize(totalDerash);
 }
@@ -2152,8 +2168,8 @@ function handleCartelaSelection(cell, cardNum) {
     return;
   }
 
-  // STRICT ZERO DEPOSIT / INSUFFICIENT BALANCE GUARD
-  const currentBal = Math.max(0, Number(getPlayerMainBalance()) || 0);
+  // STRICT ZERO DEPOSIT / INSUFFICIENT BALANCE GUARD: Check deposited play balance (መጫወቻ ሂሳብ)
+  const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
   const requiredCost = (selectedCardNumbers.size + 1) * 2;
   if (currentBal < 2 || currentBal < requiredCost) {
     if (cell) cell.classList.remove("selected");
@@ -2179,7 +2195,7 @@ function handleCartelaSelection(cell, cardNum) {
 function renderCardSelectionGrid() {
   const grid = $("tgCardPickGrid");
   if (!grid) return;
-  const currentBal = Math.max(0, Number(getPlayerMainBalance()) || 0);
+  const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
   if (currentBal < 2) {
     selectedCardNumbers.clear();
   }
@@ -2196,7 +2212,7 @@ function renderCardSelectionGrid() {
     if (!cell) return;
     cell._handledAt = Date.now();
     const cardNum = Number(cell.dataset.card || cell.textContent.trim());
-    const bal = Math.max(0, Number(getPlayerMainBalance()) || 0);
+    const bal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
     if (!selectedCardNumbers.has(cardNum) && (bal < 2 || bal < (selectedCardNumbers.size + 1) * 2)) {
       if (cell) cell.classList.remove("selected");
       document.querySelectorAll(`.card-cell[data-card="${cardNum}"]`).forEach(c => c.classList.remove("selected"));
@@ -2212,7 +2228,7 @@ function renderCardSelectionGrid() {
 }
 
 function updateCardSelectionTotals() {
-  const currentBal = Math.max(0, Number(getPlayerMainBalance()) || 0);
+  const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
   if (currentBal < 2 && selectedCardNumbers.size > 0) {
     selectedCardNumbers.clear();
     document.querySelectorAll(".card-cell.selected").forEach(c => c.classList.remove("selected"));
@@ -2254,7 +2270,7 @@ function switchToCardSelectionView() {
   $("tgNavHome")?.classList.add("active");
   
   if (state.wallet) {
-    updateAllBalanceDisplays(state.wallet.main_balance, state.wallet.vip_balance);
+    updateAllBalanceDisplays(state.wallet.main_balance, state.wallet.play_balance, state.wallet.vip_balance);
   }
   if (authStorage.getItem("hulu_token")) {
     refresh().catch(() => {});
@@ -2451,9 +2467,9 @@ function switchToWinnersView(isPlayerWinner = false) {
   if (shareEl) shareEl.textContent = `${totalPrize} ETB`;
 
   if (isPlayerWinner && state.wallet) {
-    const curBal = getPlayerMainBalance();
-    state.wallet.main_balance = (curBal + totalPrize).toFixed(2);
-    updateAllBalanceDisplays(state.wallet.main_balance, state.wallet.vip_balance);
+    const curMain = Number(state.wallet.main_balance || 0);
+    state.wallet.main_balance = (curMain + totalPrize).toFixed(2);
+    updateAllBalanceDisplays(state.wallet.main_balance, state.wallet.play_balance, state.wallet.vip_balance);
   }
 
   renderWinnersConfetti();
@@ -2523,7 +2539,7 @@ document.querySelectorAll(".winner-row-card").forEach(card => {
 
 if($("tgTotalBetBtn")) {
   $("tgTotalBetBtn").addEventListener("click", async () => {
-    const currentBal = getPlayerMainBalance();
+    const currentBal = getPlayerPlayBalance();
     if (selectedCardNumbers.size === 0) {
       toast("እባክዎ መጀመሪያ ካርቴላ ይምረጡ!");
       return;
@@ -3095,7 +3111,7 @@ document.addEventListener("click", (e) => {
     cell._handledAt = Date.now();
     const cardNum = Number(cell.dataset.card || cell.textContent.trim());
     if (cardNum && !isNaN(cardNum)) {
-      const currentBal = Math.max(0, Number(getPlayerMainBalance()) || 0);
+      const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
       if (!selectedCardNumbers.has(cardNum) && (currentBal < 2 || currentBal < (selectedCardNumbers.size + 1) * 2)) {
         if (cell) cell.classList.remove("selected");
         document.querySelectorAll(`.card-cell[data-card="${cardNum}"]`).forEach(c => c.classList.remove("selected"));

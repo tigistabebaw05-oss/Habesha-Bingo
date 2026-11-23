@@ -92,7 +92,7 @@ class TelegramBingoService {
       params.push(`tg_user=${user.id}`);
     }
     if (view) params.push(`view=${encodeURIComponent(view)}`);
-    params.push(`v=20261115-fixbalance-v4`);
+    params.push(`v=20261123-balancederash-v1`);
     params.push(`t=${Date.now()}`);
     return `${baseUrl}?${params.join("&")}`;
   }
@@ -666,7 +666,7 @@ class TelegramBingoService {
     if (webAppUrl && webAppUrl.startsWith("https://")) {
       webAppUrl = webAppUrl.replace(/\/$/, "");
       const sep = webAppUrl.includes("?") ? "&" : "?";
-      webAppUrl = `${webAppUrl}${sep}v=20261115-fixbalance-v4&t=${Date.now()}`;
+      webAppUrl = `${webAppUrl}${sep}v=20261123-balancederash-v1&t=${Date.now()}`;
     }
     const playBtn = webAppUrl && webAppUrl.startsWith("https://")
       ? { text: "🎮 ጨዋታውን ይክፈቱ (Play)", web_app: { url: webAppUrl } }

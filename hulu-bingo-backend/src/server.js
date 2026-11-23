@@ -83,6 +83,7 @@ async function init(){
     SECRET="1573f994b50b583768d30d29629e2f2f3d980abd813d19cf7c7af82cef9d27b2";
   }
   try {
+    await pool.query("ALTER TABLE wallets ADD COLUMN IF NOT EXISTS play_balance NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (play_balance >= 0)");
     await pool.query("ALTER TABLE wallets ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT now(), ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now()");
   } catch (_) {}
   await pool.query(`
@@ -285,11 +286,11 @@ async function audit(req,action,entityType=null,entityId=null,details={}){
 function text(value,max){return typeof value==="string"?value.trim().slice(0,max):""}
 function validPhone(value){return /^[0-9+() -]{5,30}$/.test(value)}
 function validName(value){return value.length>=2&&/^[\p{L}][\p{L} .'-]*$/u.test(value)}
-function validWallet(value){return value==="main"||value==="vip"}
+function validWallet(value){return value==="main"||value==="vip"||value==="play"}
 const methods=new Set(["TeleBirr","CBE Birr","M-Pesa","E-Birr"]);
 function amount(value){const parsed=Number(value);return Number.isFinite(parsed)&&parsed>0&&parsed<=1000000?Math.round(parsed*100)/100:null}
 async function setting(key,fallback){const row=(await pool.query("SELECT value FROM app_settings WHERE key=$1",[key])).rows[0];return row?.value??fallback}
-function walletColumn(wallet){return wallet==="vip"?"vip_balance":"main_balance"}
+function walletColumn(wallet){if(wallet==="vip")return "vip_balance";if(wallet==="play")return "play_balance";return "main_balance";}
 async function changeBalance(client,{userId,wallet,delta,type,status="completed",method=null,reference=null,transactionId=null,idempotencyKey=null,accountName=null,bankName=null,adminNotes=null,adminId=null}){
   if(!validWallet(wallet)||!Number.isFinite(delta)||delta===0)throw new Error("INVALID_BALANCE_CHANGE");
   if(idempotencyKey){
@@ -302,7 +303,7 @@ async function changeBalance(client,{userId,wallet,delta,type,status="completed"
   const column=walletColumn(wallet);
   let row=(await client.query(`SELECT ${column} FROM wallets WHERE user_id=$1 FOR UPDATE`,[userId])).rows[0];
   if(!row){
-    await client.query(`INSERT INTO wallets(user_id, main_balance, vip_balance) VALUES($1, 0.00, 0.00) ON CONFLICT (user_id) DO NOTHING`, [userId]);
+    await client.query(`INSERT INTO wallets(user_id, main_balance, play_balance, vip_balance) VALUES($1, 0.00, 0.00, 0.00) ON CONFLICT (user_id) DO NOTHING`, [userId]);
     row=(await client.query(`SELECT ${column} FROM wallets WHERE user_id=$1 FOR UPDATE`,[userId])).rows[0];
   }
   const before=Number(row ? row[column] : 0),after=Math.round((before+delta)*100)/100;
@@ -352,7 +353,7 @@ async function completePayment(transactionId,providerReference,metadata){
     const tx=(await client.query("SELECT * FROM transactions WHERE id=$1 FOR UPDATE",[transactionId])).rows[0];
     if(!tx){await client.query("ROLLBACK");return "missing"}
     if(tx.status!=="pending"){await client.query("COMMIT");return "already_processed"}
-    if(tx.type==="deposit")await changeBalance(client,{userId:tx.user_id,wallet:tx.wallet,delta:Number(tx.amount),type:"deposit",status:"completed",method:tx.method,reference:tx.reference,transactionId});
+    if(tx.type==="deposit"){const wType=tx.wallet==="vip"?"vip":"play";await changeBalance(client,{userId:tx.user_id,wallet:wType,delta:Number(tx.amount),type:"deposit",status:"completed",method:tx.method,reference:tx.reference,transactionId});}
     else if(tx.type!=="withdrawal"){await client.query("ROLLBACK");throw new Error("Unsupported payment transaction")}
     await client.query("UPDATE transactions SET status='completed',provider_reference=COALESCE($1,provider_reference),metadata=$2,processed_at=now() WHERE id=$3",[providerReference,metadata||"{}",transactionId]);
     await client.query("COMMIT");return "completed";
@@ -460,13 +461,13 @@ app.post("/api/telegram/webapp-login",async(req,res)=>{
     const client=await pool.connect();
     try{
       await client.query("BEGIN");
-      let u=(await client.query("SELECT u.*, w.main_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.telegram_id = $1",[tgId])).rows[0];
+      let u=(await client.query("SELECT u.*, w.main_balance, w.play_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.telegram_id = $1",[tgId])).rows[0];
       if(!u){
         const placeholderPhone=`TG${tgId}`;
         const existing=(await client.query("SELECT id FROM users WHERE phone = $1",[placeholderPhone])).rows[0];
         if(existing){
           await client.query("UPDATE users SET telegram_id = $1, telegram_username = $2 WHERE id = $3",[tgId,tgUsername,existing.id]);
-          u=(await client.query("SELECT u.*, w.main_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",[existing.id])).rows[0];
+          u=(await client.query("SELECT u.*, w.main_balance, w.play_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",[existing.id])).rows[0];
         }else{
           const dummyPassword=crypto.randomBytes(16).toString("hex");
           const hash=await bcrypt.hash(dummyPassword,12);
@@ -489,7 +490,7 @@ app.post("/api/telegram/webapp-login",async(req,res)=>{
       res.json({
         token,
         user:{id:u.id,name:u.name,phone:u.phone,role:String(u.role).toUpperCase()},
-        wallet:{main_balance:u.main_balance||"0.00",vip_balance:u.vip_balance||"0.00"}
+        wallet:{main_balance:u.main_balance||"0.00",play_balance:u.play_balance||"0.00",vip_balance:u.vip_balance||"0.00"}
       });
     }catch(dbErr){
       await client.query("ROLLBACK");throw dbErr;
@@ -719,7 +720,12 @@ app.post("/api/join",auth,async(req,res)=>{
     if((await client.query("SELECT id FROM tickets WHERE game_id=$1 AND user_id=$2",[g.id,req.user.id])).rows[0])throw new Error("joined");
     const ticket=randomTicket();
     if(!validTicket(ticket))throw new Error("ticket");
-    await changeBalance(client,{userId:req.user.id,wallet:"main",delta:-Number(g.entry),type:"game_entry",method:"game",reference:"Game #"+g.id});
+    let targetWallet="play";
+    const wRow=(await client.query("SELECT play_balance,main_balance FROM wallets WHERE user_id=$1",[req.user.id])).rows[0];
+    const entryCost=Number(g.entry||10);
+    if(wRow&&Number(wRow.play_balance||0)>=entryCost){targetWallet="play";}
+    else if(wRow&&Number(wRow.main_balance||0)>=entryCost){targetWallet="main";}
+    await changeBalance(client,{userId:req.user.id,wallet:targetWallet,delta:-entryCost,type:"game_entry",method:"game",reference:"Game #"+g.id});
     await client.query("INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3)",[g.id,req.user.id,JSON.stringify(ticket)]);
     const c=(await client.query("SELECT COUNT(*)::int AS count FROM tickets WHERE game_id=$1",[g.id])).rows[0].count;
     if(c>=1)await client.query("UPDATE games SET status='running' WHERE id=$1",[g.id]);
@@ -736,7 +742,7 @@ app.post("/api/join",auth,async(req,res)=>{
 });
 
 app.post("/api/wallet/deposit",auth,async(req,res)=>{
-  const value=amount(req.body.amount),wallet=req.body.wallet||"main",rawMethod=req.body.method,method=providerMethod(rawMethod)||text(rawMethod,40)||"TeleBirr",reference=text(req.body.reference,150);
+  const value=amount(req.body.amount),wallet=req.body.wallet==="vip"?"vip":"play",rawMethod=req.body.method,method=providerMethod(rawMethod)||text(rawMethod,40)||"TeleBirr",reference=text(req.body.reference,150);
   const minAllowed = wallet === "vip" ? 50 : 10;
   if(value===null||value<minAllowed)return res.status(400).json({error:`Minimum deposit is ${minAllowed} ETB`});
   if(!validWallet(wallet)||!method)return res.status(400).json({error:"Invalid wallet or payment provider"});
@@ -780,7 +786,7 @@ app.post("/api/wallet/deposit",auth,async(req,res)=>{
     telegramService.notifyDepositPending(req.user.id, req.user.name || "Player", value, method, reference, req.user.phone, transactionId).catch(() => {});
   }
 
-  const updatedWallet = (await pool.query("SELECT main_balance, vip_balance FROM wallets WHERE user_id=$1", [req.user.id])).rows[0] || { main_balance: "0.00", vip_balance: "0.00" };
+  const updatedWallet = (await pool.query("SELECT main_balance, play_balance, vip_balance FROM wallets WHERE user_id=$1", [req.user.id])).rows[0] || { main_balance: "0.00", play_balance: "0.00", vip_balance: "0.00" };
 
   res.status(initialStatus === "completed" ? 200 : 202).json({
     message: initialStatus === "completed"
@@ -1266,7 +1272,8 @@ app.post("/api/admin/transactions/:id/approve", auth, requireRole("ADMIN"), asyn
     if (!tx || tx.status !== "pending") throw new Error("NOT_PENDING");
     if (tx.type === "deposit") {
       const depositAmount = Math.abs(Number(tx.amount));
-      await changeBalance(client, { userId: tx.user_id, wallet: tx.wallet, delta: depositAmount, type: tx.type, status: "completed", method: tx.method, reference: tx.reference, transactionId });
+      const wType=tx.wallet==="vip"?"vip":"play";
+      await changeBalance(client, { userId: tx.user_id, wallet: wType, delta: depositAmount, type: tx.type, status: "completed", method: tx.method, reference: tx.reference, transactionId });
       telegramService.notifyDepositApproved(tx.user_id, depositAmount, tx.method).catch(() => {});
     } else if (tx.type === "withdrawal") {
       await client.query("UPDATE transactions SET status='approved', admin_id=$1, processed_at=now() WHERE id=$2", [req.user.id, transactionId]);

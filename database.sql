@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS wallets (
     user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     main_balance NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (main_balance >= 0),
+    play_balance NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (play_balance >= 0),
     vip_balance NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (vip_balance >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
