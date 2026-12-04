@@ -18,7 +18,22 @@ class TelegramBingoService {
     this.isSyncEnabled = true;
     this.publicUrl = (process.env.PUBLIC_APP_URL || "").trim().replace(/\/$/, "");
     this.userState = new Map();
+    this.menuSyncedChats = new Set();
     this.gameEngine = null;
+  }
+
+  async ensureChatMenuButton(chatId, force = false) {
+    if (!this.token || !chatId || String(chatId).startsWith("-")) return;
+    if (!force && this.menuSyncedChats.has(chatId)) return;
+    this.menuSyncedChats.add(chatId);
+    try {
+      await this.apiCall("setChatMenuButton", {
+        chat_id: chatId,
+        menu_button: {
+          type: "commands"
+        }
+      });
+    } catch (_) {}
   }
 
   setGameEngine(engine) {
@@ -389,6 +404,9 @@ class TelegramBingoService {
       }
 
       // Route commands or text
+      if (chat && chat.id && !String(chat.id).startsWith("-")) {
+        this.ensureChatMenuButton(chat.id).catch(() => {});
+      }
       if (text.startsWith("/")) {
         await this.handleCommand(message);
       } else if (text) {
@@ -411,6 +429,7 @@ class TelegramBingoService {
 
     if (!chatId) return;
 
+    this.ensureChatMenuButton(chatId).catch(() => {});
     let user = await this.getOrCreateTelegramUser(from);
 
     if (data === "cmd_deposit") {
@@ -687,6 +706,9 @@ class TelegramBingoService {
 
   // ==================== START FLOW ====================
   async cmdStart(chatId, from, user, isGroup) {
+    if (!isGroup) {
+      this.ensureChatMenuButton(chatId, true).catch(() => {});
+    }
     let mainBal = 0;
     let playBal = 0;
     let vipBal = 0;
