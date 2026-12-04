@@ -244,11 +244,11 @@ class AIAutomationEngine {
         }
 
         const depAmount = Math.abs(Number(tx.amount));
-        const col = tx.wallet === "vip" ? "vip_balance" : "main_balance";
+        const col = tx.wallet === "vip" ? "vip_balance" : "play_balance";
 
         let w = (await client.query(`SELECT ${col} FROM wallets WHERE user_id = $1 FOR UPDATE`, [tx.user_id])).rows[0];
         if (!w) {
-          await client.query("INSERT INTO wallets(user_id, main_balance, vip_balance) VALUES ($1, 0, 0) ON CONFLICT (user_id) DO NOTHING", [tx.user_id]);
+          await client.query("INSERT INTO wallets(user_id, main_balance, play_balance, vip_balance) VALUES ($1, 0, 0, 0) ON CONFLICT (user_id) DO NOTHING", [tx.user_id]);
           w = (await client.query(`SELECT ${col} FROM wallets WHERE user_id = $1 FOR UPDATE`, [tx.user_id])).rows[0];
         }
 

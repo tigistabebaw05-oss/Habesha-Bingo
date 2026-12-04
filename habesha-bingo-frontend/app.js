@@ -564,7 +564,7 @@ $("depositForm").addEventListener("submit", async e => {
       body: JSON.stringify(Object.fromEntries(f))
     });
     if (res.wallet && res.paymentStatus === "completed") {
-      updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.vip_balance);
+      updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.play_balance, res.wallet.vip_balance);
     }
     await refresh();
     toast(res.message || "የገቢ ጥያቄዎ በተሳካ ሁኔታ ቀርቧል!");
@@ -745,14 +745,14 @@ if($("menuStartBtn")) {
     $("floatingMenuPopup").hidden = true;
     if ($("menuToggleBtn")) $("menuToggleBtn").innerHTML = "☰ Menu";
 
-    let bal = Number(state.wallet?.main_balance || state.wallet?.balance || 0);
+    let bal = Number(state.wallet?.play_balance ?? state.wallet?.main_balance ?? state.wallet?.balance ?? 0);
     const token = authStorage.getItem("hulu_token");
     if (token) {
       try {
         const me = await api("/me");
         if (me && me.wallet) {
           state.wallet = me.wallet;
-          bal = Number(me.wallet.main_balance || 0);
+          bal = Number(me.wallet.play_balance ?? me.wallet.main_balance ?? 0);
         }
       } catch(e) {}
     }
@@ -886,9 +886,10 @@ window.openTelegramModal = function(modalId) {
   if ($("telegramChatState")) $("telegramChatState").hidden = true;
 
   if (modalId === "balanceModal") {
-    const bal = state.wallet?.balance ? Number(state.wallet.balance).toFixed(2) + " ETB" : "0.00 ETB";
+    const bal = state.wallet?.main_balance ? Number(state.wallet.main_balance).toFixed(2) + " ETB" : "0.00 ETB";
+    const vipBal = state.wallet?.vip_balance ? Number(state.wallet.vip_balance).toFixed(2) + " ETB" : "0.00 ETB";
     if ($("modalMainBalance")) $("modalMainBalance").textContent = bal;
-    if ($("modalVipBalance")) $("modalVipBalance").textContent = "0.00 ETB";
+    if ($("modalVipBalance")) $("modalVipBalance").textContent = vipBal;
   } else if (modalId === "supportModal") {
     showSupportTab("new");
   } else if (modalId === "roomsModal" && typeof renderRooms === "function") {
@@ -933,14 +934,14 @@ if($("chatBackBtn")) {
 if($("finalPlayBtn")) {
   $("finalPlayBtn").addEventListener("click", async () => {
     closeAllTelegramModals();
-    let bal = Number(state.wallet?.main_balance || state.wallet?.balance || 0);
+    let bal = Number(state.wallet?.play_balance ?? state.wallet?.main_balance ?? state.wallet?.balance ?? 0);
     const token = authStorage.getItem("hulu_token");
     if (token) {
       try {
         const me = await api("/me");
         if (me && me.wallet) {
           state.wallet = me.wallet;
-          bal = Number(me.wallet.main_balance || 0);
+          bal = Number(me.wallet.play_balance ?? me.wallet.main_balance ?? 0);
         }
       } catch(e) {}
     }
@@ -1136,13 +1137,13 @@ window.confirmDepositFlow1 = async function() {
         body: JSON.stringify({
           method: method,
           amount: amount,
-          wallet: isVip ? "vip" : "main",
+          wallet: isVip ? "vip" : "play",
           reference: reference
         })
       });
       if (res && res.paymentStatus === "completed" && res.wallet) {
         state.wallet = res.wallet;
-        updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.vip_balance);
+        updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.play_balance, res.wallet.vip_balance);
         toast(`የ ${amount} ETB ተቀማጭ ተረጋግጧል!`);
       } else {
         toast(res.message || "የገቢ ጥያቄዎ ቀርቧል! በአስተዳዳሪው ተረጋግጦ ይገባል");
@@ -1254,12 +1255,12 @@ if ($("modalDepositForm")) {
             amount: amount,
             method: method,
             reference: reference,
-            wallet: "main"
+            wallet: "play"
           })
         });
         if (res && res.paymentStatus === "completed" && res.wallet) {
           state.wallet = res.wallet;
-          updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.vip_balance);
+          updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.play_balance, res.wallet.vip_balance);
           toast(`የ ${amount} ETB ተቀማጭ ተረጋግጧል!`);
         } else {
           toast(res.message || "የገቢ ጥያቄዎ ቀርቧል! በአስተዳዳሪው ተረጋግጦ ይገባል");
@@ -2005,7 +2006,7 @@ function startCardCountdown() {
       resetRoundEndTime();
       const cardView = $("huluCardSelectionView");
       if (cardView && !cardView.hidden) {
-        const currentBal = getPlayerMainBalance();
+        const currentBal = getPlayerPlayBalance();
         const totalCost = selectedCardNumbers.size * 2;
         if (selectedCardNumbers.size > 0 && currentBal >= totalCost) {
           // Keep deposited birr intact in main balance (wana hisab)
@@ -3054,9 +3055,9 @@ function initVipListeners() {
       const totalCost = vipSelectedCards.size * 50;
       const curVip = Number(state.wallet?.vip_balance || 0);
       const newVip = Math.max(0, curVip - totalCost);
-      if (!state.wallet) state.wallet = { main_balance: 0, vip_balance: newVip };
+      if (!state.wallet) state.wallet = { main_balance: 0, play_balance: 0, vip_balance: newVip };
       else state.wallet.vip_balance = newVip;
-      updateAllBalanceDisplays(state.wallet?.main_balance || 0, newVip);
+      updateAllBalanceDisplays(state.wallet?.main_balance || 0, state.wallet?.play_balance || 0, newVip);
       toast(`VIP ካርቴላዎች ተመርጠዋል! ድምር: ${totalCost} ETB`);
       setTimeout(switchToLiveGameView, 600);
     };

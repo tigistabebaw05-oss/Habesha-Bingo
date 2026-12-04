@@ -92,7 +92,7 @@ class TelegramBingoService {
       params.push(`tg_user=${user.id}`);
     }
     if (view) params.push(`view=${encodeURIComponent(view)}`);
-    params.push(`v=20261123-balancederash-v1`);
+    params.push(`v=20261204-playbal-v1`);
     params.push(`t=${Date.now()}`);
     return `${baseUrl}?${params.join("&")}`;
   }
@@ -666,7 +666,7 @@ class TelegramBingoService {
     if (webAppUrl && webAppUrl.startsWith("https://")) {
       webAppUrl = webAppUrl.replace(/\/$/, "");
       const sep = webAppUrl.includes("?") ? "&" : "?";
-      webAppUrl = `${webAppUrl}${sep}v=20261123-balancederash-v1&t=${Date.now()}`;
+      webAppUrl = `${webAppUrl}${sep}v=20261204-playbal-v1&t=${Date.now()}`;
     }
     const playBtn = webAppUrl && webAppUrl.startsWith("https://")
       ? { text: "🎮 ጨዋታውን ይክፈቱ (Play)", web_app: { url: webAppUrl } }
@@ -688,15 +688,18 @@ class TelegramBingoService {
   // ==================== START FLOW ====================
   async cmdStart(chatId, from, user, isGroup) {
     let mainBal = 0;
+    let playBal = 0;
     let vipBal = 0;
     try {
       if (user?.id) {
-        const balRow = (await this.pool.query("SELECT main_balance, vip_balance FROM wallets WHERE user_id = $1", [user.id])).rows[0];
+        const balRow = (await this.pool.query("SELECT main_balance, play_balance, vip_balance FROM wallets WHERE user_id = $1", [user.id])).rows[0];
         mainBal = Number(balRow?.main_balance ?? 0);
+        playBal = Number(balRow?.play_balance ?? 0);
         vipBal = Number(balRow?.vip_balance ?? 0);
       }
     } catch (e) {
       mainBal = Number(user?.main_balance || 0);
+      playBal = Number(user?.play_balance || 0);
       vipBal = Number(user?.vip_balance || 0);
     }
 
@@ -704,7 +707,7 @@ class TelegramBingoService {
     const playUrl = await this.getWebAppUrl(user);
 
     // If zero balance, emphasize Deposit as the first step!
-    if (mainBal <= 0 && vipBal <= 0) {
+    if (playBal <= 0 && mainBal <= 0 && vipBal <= 0) {
       const text = `🎉 <b>እንኳን ወደ AB BINGO በደህና መጡ!</b>\n\n` +
         "" +
         `💰 ዋና ሂሳብ: <b>0.00 ETB</b>\n` +
@@ -730,6 +733,7 @@ class TelegramBingoService {
     } else {
       const text = `🎉 <b>እንኳን ወደ AB BINGO በደህና መጡ!</b>\n\n` +
         "" +
+        `🎮 መጫወቻ ሂሳብ: <b>${playBal.toFixed(2)} ETB</b>\n` +
         `💰 ዋና ሂሳብ: <b>${mainBal.toFixed(2)} ETB</b>\n` +
         `💎 VIP ሂሳብ: <b>${vipBal.toFixed(2)} ETB</b>\n\n` +
         `✅ <b>ሂሳብዎ ዝግጁ ነው!</b> አሁኑኑ መጫወት ይችላሉ፡\n` +
@@ -1081,8 +1085,8 @@ class TelegramBingoService {
     const currentState = this.userState.get(chatId) || {};
     const target = currentState.target || "🎮 ዋና ጨዋታ";
     const isVip = target.includes("VIP");
-    const walletType = isVip ? "vip" : "main";
-    const wCol = isVip ? "vip_balance" : "main_balance";
+    const walletType = isVip ? "vip" : "play";
+    const wCol = isVip ? "vip_balance" : "play_balance";
     const minDeposit = isVip ? 50 : 10;
 
     const trimmed = (inputMessage || "").trim();
@@ -1156,7 +1160,7 @@ class TelegramBingoService {
       try {
         if (isOwner) {
           await this.pool.query(
-            "INSERT INTO wallets (user_id, main_balance, vip_balance) VALUES ($1, 0, 0) ON CONFLICT (user_id) DO NOTHING",
+            "INSERT INTO wallets (user_id, main_balance, play_balance, vip_balance) VALUES ($1, 0, 0, 0) ON CONFLICT (user_id) DO NOTHING",
             [user.id]
           );
           await this.pool.query(
@@ -1394,14 +1398,16 @@ class TelegramBingoService {
       await this.sendMessage(chatId, "⚠️ መጀመሪያ /start በማድረግ ይመዝገቡ።");
       return;
     }
-    const bal = (await this.pool.query("SELECT main_balance, vip_balance FROM wallets WHERE user_id = $1", [user.id])).rows[0];
+    const bal = (await this.pool.query("SELECT main_balance, play_balance, vip_balance FROM wallets WHERE user_id = $1", [user.id])).rows[0];
+    const playBal = Number(bal?.play_balance || 0).toFixed(2);
     const mainBal = Number(bal?.main_balance || 0).toFixed(2);
     const vipBal = Number(bal?.vip_balance || 0).toFixed(2);
     const playUrl = await this.getWebAppUrl(user);
 
     const text = `💰 <b>የእርስዎ የዋሌት መረጃ (Wallet Information)</b>\n\n` +
       "" +
-      `💵 <b>ዋና ሂሳብ (Main Game):</b> <b>${mainBal} ETB</b> (መነሻ 10 ETB)\n` +
+      `🎮 <b>መጫወቻ ሂሳብ (Play Balance):</b> <b>${playBal} ETB</b>\n` +
+      `💵 <b>ዋና ሂሳብ (Main / Winnings):</b> <b>${mainBal} ETB</b>\n` +
       `💎 <b>VIP ሂሳብ (VIP Room):</b> <b>${vipBal} ETB</b> (መነሻ 50 ETB)\n\n` +
       `ምን ማድረግ ይፈልጋሉ?`;
 
@@ -1432,10 +1438,10 @@ class TelegramBingoService {
     const playUrl = await this.getWebAppUrl(user);
     let balance = 0;
     try {
-      const balRow = (await this.pool.query("SELECT main_balance FROM wallets WHERE user_id = $1", [user?.id || 0])).rows[0];
-      balance = Number(balRow?.main_balance || 0);
+      const balRow = (await this.pool.query("SELECT play_balance, main_balance FROM wallets WHERE user_id = $1", [user?.id || 0])).rows[0];
+      balance = Number(balRow?.play_balance || 0) || Number(balRow?.main_balance || 0);
     } catch (e) {
-      balance = Number(user?.main_balance || 0);
+      balance = Number(user?.play_balance || 0) || Number(user?.main_balance || 0);
     }
 
     if (balance < 10) {
@@ -1509,14 +1515,18 @@ class TelegramBingoService {
         return;
       }
 
-      // Check balance
-      const walletRow = (await client.query("SELECT main_balance FROM wallets WHERE user_id = $1 FOR UPDATE", [user.id])).rows[0];
+      // Check balance (prefer play_balance, fallback to main_balance)
+      const walletRow = (await client.query("SELECT play_balance, main_balance FROM wallets WHERE user_id = $1 FOR UPDATE", [user.id])).rows[0];
       const entryFee = Number(g.entry || 10.00);
-      if (!walletRow || Number(walletRow.main_balance) < entryFee) {
+      const pBal = Number(walletRow?.play_balance || 0);
+      const mBal = Number(walletRow?.main_balance || 0);
+      const usePlay = pBal >= entryFee;
+      const useMain = !usePlay && mBal >= entryFee;
+      if (!walletRow || (!usePlay && !useMain)) {
         await client.query("ROLLBACK");
         await this.sendMessage(
           chatId,
-          `❌ <b>ቀሪ ሂሳብዎ በቂ አይደለም!</b>\nየመግቢያ ክፍያ: <b>${entryFee.toFixed(2)} ETB</b>\nየእርስዎ ሂሳብ: <b>${Number(walletRow?.main_balance || 0).toFixed(2)} ETB</b>\n\nእባክዎ መጀመሪያ ሂሳብዎን ይሙሉ:`,
+          `❌ <b>ቀሪ ሂሳብዎ በቂ አይደለም!</b>\nየመግቢያ ክፍያ: <b>${entryFee.toFixed(2)} ETB</b>\nየእርስዎ መጫወቻ ሂሳብ: <b>${pBal.toFixed(2)} ETB</b>\n\nእባክዎ መጀመሪያ ሂሳብዎን ይሙሉ:`,
           {
             reply_markup: {
               inline_keyboard: [[{ text: "📥 ሂሳብ ገቢ አድርግ (Deposit)", callback_data: "dep_target:main" }]]
@@ -1527,11 +1537,14 @@ class TelegramBingoService {
       }
 
       // Deduct entry
-      const newBal = Math.round((Number(walletRow.main_balance) - entryFee) * 100) / 100;
-      await client.query("UPDATE wallets SET main_balance = $1 WHERE user_id = $2", [newBal, user.id]);
+      const targetCol = usePlay ? "play_balance" : "main_balance";
+      const targetWalletName = usePlay ? "play" : "main";
+      const prevBal = usePlay ? pBal : mBal;
+      const newBal = Math.round((prevBal - entryFee) * 100) / 100;
+      await client.query(`UPDATE wallets SET ${targetCol} = $1 WHERE user_id = $2`, [newBal, user.id]);
       await client.query(
-        "INSERT INTO transactions (user_id, type, wallet, amount, balance_before, balance_after, status, method, reference) VALUES ($1, 'game_entry', 'main', $2, $3, $4, 'completed', 'telegram', $5)",
-        [user.id, -entryFee, Number(walletRow.main_balance), newBal, "Main Game #" + g.id]
+        "INSERT INTO transactions (user_id, type, wallet, amount, balance_before, balance_after, status, method, reference) VALUES ($1, 'game_entry', $2, $3, $4, $5, 'completed', 'telegram', $6)",
+        [user.id, targetWalletName, -entryFee, prevBal, newBal, "Main Game #" + g.id]
       );
 
       // Generate authentic 75-ball standard ticket
@@ -2138,7 +2151,7 @@ class TelegramBingoService {
     try {
       await client.query("BEGIN");
       const res = await client.query(
-        "SELECT u.*, w.main_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.telegram_id = $1",
+        "SELECT u.*, w.main_balance, w.play_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.telegram_id = $1",
         [tgId]
       );
       if (res.rows.length) {
@@ -2161,7 +2174,7 @@ class TelegramBingoService {
           [tgId, tgUsername, existingByPhone.rows[0].id]
         );
         const updated = await client.query(
-          "SELECT u.*, w.main_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",
+          "SELECT u.*, w.main_balance, w.play_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",
           [existingByPhone.rows[0].id]
         );
         const u = updated.rows[0];
@@ -2184,11 +2197,12 @@ class TelegramBingoService {
       );
       const newUser = insertUser.rows[0];
       await client.query(
-        "INSERT INTO wallets (user_id, main_balance, vip_balance) VALUES ($1, 0.00, 0.00) ON CONFLICT (user_id) DO NOTHING",
+        "INSERT INTO wallets (user_id, main_balance, play_balance, vip_balance) VALUES ($1, 0.00, 0.00, 0.00) ON CONFLICT (user_id) DO NOTHING",
         [newUser.id]
       );
       await client.query("COMMIT");
       newUser.main_balance = "0.00";
+      newUser.play_balance = "0.00";
       newUser.vip_balance = "0.00";
       return newUser;
     } catch (e) {
@@ -2501,11 +2515,11 @@ class TelegramBingoService {
         return false;
       }
       const depositAmount = Math.abs(Number(tx.amount));
-      const col = tx.wallet === "vip" ? "vip_balance" : "main_balance";
+      const col = tx.wallet === "vip" ? "vip_balance" : "play_balance";
 
       let w = (await client.query(`SELECT ${col} FROM wallets WHERE user_id = $1 FOR UPDATE`, [tx.user_id])).rows[0];
       if (!w) {
-        await client.query("INSERT INTO wallets(user_id, main_balance, vip_balance) VALUES ($1, 0, 0) ON CONFLICT (user_id) DO NOTHING", [tx.user_id]);
+        await client.query("INSERT INTO wallets(user_id, main_balance, play_balance, vip_balance) VALUES ($1, 0, 0, 0) ON CONFLICT (user_id) DO NOTHING", [tx.user_id]);
         w = (await client.query(`SELECT ${col} FROM wallets WHERE user_id = $1 FOR UPDATE`, [tx.user_id])).rows[0];
       }
       const before = Number(w ? w[col] : 0);
@@ -2562,13 +2576,13 @@ class TelegramBingoService {
     if (!this.pool || !userId) return;
     try {
       const uRes = await this.pool.query(
-        "SELECT u.telegram_id, u.name, u.phone, u.role, w.main_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",
+        "SELECT u.telegram_id, u.name, u.phone, u.role, w.main_balance, w.play_balance, w.vip_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = $1",
         [userId]
       );
       const user = uRes.rows[0];
       if (!user || !user.telegram_id) return;
       const playUrl = await this.getWebAppUrl({ id: userId, name: user.name, phone: user.phone, role: user.role || 'PLAYER' });
-      const balance = Number(user.main_balance || 0);
+      const balance = Number(user.play_balance ?? user.main_balance ?? 0);
 
       const msg = `🎉 <b>የገቢ ጥያቄዎ ጸድቋል (Deposit Approved)!</b>\n\n` +
         "" +
