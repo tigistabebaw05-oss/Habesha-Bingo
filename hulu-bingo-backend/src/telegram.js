@@ -36,6 +36,18 @@ class TelegramBingoService {
     } catch (_) {}
   }
 
+  async syncAllChatMenuButtons() {
+    if (!this.token || !this.pool) return;
+    try {
+      const rows = (await this.pool.query("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL")).rows;
+      for (const row of rows) {
+        if (row.telegram_id) {
+          await this.ensureChatMenuButton(row.telegram_id, true);
+        }
+      }
+    } catch (_) {}
+  }
+
   setGameEngine(engine) {
     this.gameEngine = engine;
   }
@@ -171,6 +183,7 @@ class TelegramBingoService {
             }
           });
           console.log("[Telegram] Chat menu button configured as 'commands'");
+          this.syncAllChatMenuButtons().catch(() => {});
         } catch (mErr) {
           console.warn("[Telegram] Could not set chat menu button:", mErr.message);
         }
