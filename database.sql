@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     type VARCHAR(30) NOT NULL CHECK (type IN ('deposit','withdrawal','game_entry','prize','refund','platform_fee')),
-    wallet VARCHAR(20) NOT NULL DEFAULT 'main' CHECK (wallet IN ('main','vip')),
+    wallet VARCHAR(20) NOT NULL DEFAULT 'main' CHECK (wallet IN ('main','play','vip')),
     amount NUMERIC(14,2) NOT NULL,
     balance_before NUMERIC(14,2),
     balance_after NUMERIC(14,2),

@@ -23,8 +23,8 @@ window.getPlayerPlayBalance = getPlayerPlayBalance;
 
 function updatePlayBalanceDisplay() {
   const p = getPlayerPlayBalance();
-  if (p < 2) {
-    if ($("tgPlayBalance")) $("tgPlayBalance").textContent = money(0);
+  if (window.activeRoundPaid) {
+    if ($("tgPlayBalance")) $("tgPlayBalance").textContent = money(Math.max(0, p));
     return;
   }
   const count = (typeof selectedCardNumbers !== "undefined" && selectedCardNumbers && selectedCardNumbers.size > 0)
@@ -361,6 +361,9 @@ async function refresh(){
         return;
       }
       $("loginBtn").textContent=`Hi, ${w.user.name}`;
+      if (state.socket && state.socket.connected && w.user?.id) {
+        state.socket.emit("auth_user", w.user.id);
+      }
       updateAllBalanceDisplays(w.wallet?.main_balance, w.wallet?.play_balance, w.wallet?.vip_balance);
 
       // Populate KYC name default if empty
@@ -652,15 +655,29 @@ function connectSocket(){
   s.src=`${socketOrigin}/socket.io/socket.io.js`;
   s.onload=()=>{
     state.socket=io(socketOrigin);
-    state.socket.on("connect",()=>state.socket.emit("room",state.game?.id));
+    state.socket.on("connect",()=>{
+      state.socket.emit("room",state.game?.id);
+      if (state.user?.id) state.socket.emit("auth_user", state.user.id);
+    });
+    state.socket.on("wallet_updated",()=>{
+      refresh().catch(()=>{});
+    });
     state.socket.on("update",g=>{
       const previousGameId=state.game?.id;
+      if (typeof liveRoundState !== "undefined" && liveRoundState.active) {
+        if (state.game && g) {
+          state.game.id = g.id;
+          state.game.players = g.players;
+          state.game.prize_pool = g.prize_pool;
+        }
+        return;
+      }
       state.game=g;state.called=new Set(g.called_numbers||[]);drawGame();updateHero();
       if(previousGameId!==g.id)state.socket.emit("room",g.id);
       if(g.status === "running") {
         const cardView = $("huluCardSelectionView");
         const modal = $("huluBingoWebAppModal");
-        if (modal && !modal.hidden && cardView && !cardView.hidden) {
+        if (modal && !modal.hidden && cardView && !cardView.hidden && selectedCardNumbers.size > 0) {
           switchToLiveGameView();
         }
       }
@@ -676,6 +693,16 @@ window.addEventListener("popstate", () => {
 });
 refresh().then(connectSocket);
 setInterval(refresh,15000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && authStorage.getItem("hulu_token")) {
+    refresh().catch(() => {});
+  }
+});
+window.addEventListener("focus", () => {
+  if (authStorage.getItem("hulu_token")) {
+    refresh().catch(() => {});
+  }
+});
 
 const i18nDict = {
   en: {
@@ -835,6 +862,24 @@ const telegramModalIds = [
 ];
 
 window.closeAllTelegramModals = function() {
+  if (typeof liveRoundState !== "undefined") {
+    liveRoundState.active = false;
+  }
+  if (typeof liveGameInterval !== "undefined" && liveGameInterval) {
+    clearInterval(liveGameInterval);
+    liveGameInterval = null;
+  }
+  if (typeof liveGameTransitionTimeout !== "undefined" && liveGameTransitionTimeout) {
+    clearTimeout(liveGameTransitionTimeout);
+    liveGameTransitionTimeout = null;
+  }
+  if (typeof cardCountdownInterval !== "undefined" && cardCountdownInterval) {
+    clearInterval(cardCountdownInterval);
+    cardCountdownInterval = null;
+  }
+  if (typeof bingoAnnouncer !== "undefined" && bingoAnnouncer) {
+    bingoAnnouncer.reset();
+  }
   if (typeof winnersAutoRestartTimeout !== "undefined" && winnersAutoRestartTimeout) {
     clearTimeout(winnersAutoRestartTimeout);
     winnersAutoRestartTimeout = null;
@@ -1378,6 +1423,9 @@ class BingoAnnouncer {
     this.soundEnabled = localStorage.getItem("habesha_bingo_sound") !== "false";
     this.audioCtx = null;
     this.lastCalledNumber = null;
+    this.currentUtterance = null;
+    this.speakDelayTimer = null;
+    this.announceSpeechTimer = null;
     this.voiceLang = localStorage.getItem("habesha_bingo_voice_lang") || "en";
     this.voices = [];
     this.bestVoice = null;
@@ -1427,6 +1475,43 @@ class BingoAnnouncer {
     });
   }
 
+  _triggerChimeTones() {
+    if (!this.audioCtx || this.audioCtx.state !== "running") return;
+    const now = this.audioCtx.currentTime;
+
+    // Tone 1: Acoustic Ball Drop "pop"
+    const popOsc = this.audioCtx.createOscillator();
+    const popGain = this.audioCtx.createGain();
+    popOsc.type = "sine";
+    popOsc.frequency.setValueAtTime(280, now);
+    popOsc.frequency.exponentialRampToValueAtTime(100, now + 0.08);
+    popGain.gain.setValueAtTime(0.3, now);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    popOsc.connect(popGain);
+    popGain.connect(this.audioCtx.destination);
+    popOsc.start(now);
+    popOsc.stop(now + 0.09);
+
+    // Tone 2 & 3: High crystal chime bells
+    const playBellTone = (freq, startTime, duration, vol) => {
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0.001, startTime);
+      gain.gain.linearRampToValueAtTime(vol, startTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.02);
+    };
+
+    playBellTone(659.25, now + 0.02, 0.32, 0.22); // E5
+    playBellTone(880.00, now + 0.06, 0.42, 0.26); // A5
+    playBellTone(1318.5, now + 0.10, 0.38, 0.18); // E6
+  }
+
   playChime() {
     if (!this.soundEnabled) return;
     try {
@@ -1436,42 +1521,10 @@ class BingoAnnouncer {
       }
       if (!this.audioCtx) return;
       if (this.audioCtx.state === "suspended") {
-        this.audioCtx.resume();
+        this.audioCtx.resume().then(() => this._triggerChimeTones()).catch(() => {});
+        return;
       }
-
-      const now = this.audioCtx.currentTime;
-
-      // Tone 1: Acoustic Ball Drop "pop"
-      const popOsc = this.audioCtx.createOscillator();
-      const popGain = this.audioCtx.createGain();
-      popOsc.type = "sine";
-      popOsc.frequency.setValueAtTime(280, now);
-      popOsc.frequency.exponentialRampToValueAtTime(100, now + 0.08);
-      popGain.gain.setValueAtTime(0.3, now);
-      popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-      popOsc.connect(popGain);
-      popGain.connect(this.audioCtx.destination);
-      popOsc.start(now);
-      popOsc.stop(now + 0.09);
-
-      // Tone 2 & 3: High crystal chime bells
-      const playBellTone = (freq, startTime, duration, vol) => {
-        const osc = this.audioCtx.createOscillator();
-        const gain = this.audioCtx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, startTime);
-        gain.gain.setValueAtTime(0.001, startTime);
-        gain.gain.linearRampToValueAtTime(vol, startTime + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-        osc.connect(gain);
-        gain.connect(this.audioCtx.destination);
-        osc.start(startTime);
-        osc.stop(startTime + duration + 0.02);
-      };
-
-      playBellTone(659.25, now + 0.02, 0.32, 0.22); // E5
-      playBellTone(880.00, now + 0.06, 0.42, 0.26); // A5
-      playBellTone(1318.5, now + 0.10, 0.38, 0.18); // E6
+      this._triggerChimeTones();
     } catch (e) {
       console.warn("Chime play error:", e);
     }
@@ -1482,9 +1535,20 @@ class BingoAnnouncer {
     if (typeof window === "undefined" || !window.speechSynthesis) return;
 
     try {
-      window.speechSynthesis.cancel();
+      if (this.speakDelayTimer) {
+        clearTimeout(this.speakDelayTimer);
+        this.speakDelayTimer = null;
+      }
+      const needsCancel = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      if (needsCancel) {
+        window.speechSynthesis.cancel();
+      }
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
+      }
+
+      if (!this.voices || this.voices.length === 0) {
+        this.voices = window.speechSynthesis.getVoices() || [];
       }
 
       // Check if Amharic voice is available when voiceLang is 'am'
@@ -1512,7 +1576,27 @@ class BingoAnnouncer {
         utt.lang = "en-US";
       }
 
-      window.speechSynthesis.speak(utt);
+      // Retain strong reference until speech ends to prevent browser GC truncation
+      this.currentUtterance = utt;
+      utt.onend = () => {
+        if (this.currentUtterance === utt) this.currentUtterance = null;
+      };
+      utt.onerror = () => {
+        if (this.currentUtterance === utt) this.currentUtterance = null;
+      };
+
+      const doSpeak = () => {
+        try {
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+          window.speechSynthesis.speak(utt);
+        } catch (_) {}
+      };
+
+      if (needsCancel) {
+        this.speakDelayTimer = setTimeout(doSpeak, 45);
+      } else {
+        doSpeak();
+      }
     } catch (err) {
       console.warn("Speech synthesis announcement error:", err);
     }
@@ -1539,7 +1623,8 @@ class BingoAnnouncer {
     this.playChime();
 
     // Call out number via Voice after brief chime onset
-    setTimeout(() => {
+    if (this.announceSpeechTimer) clearTimeout(this.announceSpeechTimer);
+    this.announceSpeechTimer = setTimeout(() => {
       this.speakBall(letter, n);
     }, 180);
   }
@@ -1582,6 +1667,9 @@ class BingoAnnouncer {
 
   reset() {
     this.lastCalledNumber = null;
+    this.currentUtterance = null;
+    if (this.speakDelayTimer) { clearTimeout(this.speakDelayTimer); this.speakDelayTimer = null; }
+    if (this.announceSpeechTimer) { clearTimeout(this.announceSpeechTimer); this.announceSpeechTimer = null; }
     if (window.speechSynthesis) window.speechSynthesis.cancel();
   }
 }
@@ -1800,23 +1888,28 @@ function syncHuluWebApp(overrideNum, overrideList) {
   const tableGrid = $("tgBingoTableGrid");
   const bingoBtn = $("tgBingoBtn");
 
-  const roundNum = g?.id || (roundEl?.textContent?.replace(/\D/g, "") || "233990");
+  // Preserve active live WebApp round numbers so periodic refresh() or waiting socket updates never erase called balls
+  const hasLiveOverride = (overrideList && overrideList.length > 0);
+  const useLiveState = !hasLiveOverride && typeof liveRoundState !== "undefined" && liveRoundState.active && liveRoundState.called.length > 0;
+  const roundNum = (useLiveState && liveRoundState.roundId) ? liveRoundState.roundId : (g?.id || (roundEl?.textContent?.replace(/\D/g, "") || "233990"));
   const cartelaCount = selectedCardNumbers.size;
   const prizeVal = cartelaCount > 0 ? (cartelaCount * 16) : 4800;
   const prize = `${prizeVal} ETB`;
   const players = g?.players || (playersEl?.textContent?.match(/\d+/) ? playersEl.textContent.match(/\d+/)[0] : "284");
 
-  const calledList = (overrideList && overrideList.length > 0)
+  const calledList = hasLiveOverride
     ? overrideList
-    : ((g?.called_numbers && g.called_numbers.length > 0)
-      ? g.called_numbers
-      : []);
+    : (useLiveState
+      ? liveRoundState.called
+      : ((g?.called_numbers && g.called_numbers.length > 0)
+        ? g.called_numbers
+        : []));
   const calledCount = calledList.length;
   const calledSet = new Set(calledList);
 
-  const currentNum = overrideNum || g?.current_number || (calledList.length > 0 ? calledList[calledList.length - 1] : null);
+  const currentNum = overrideNum || (useLiveState ? liveRoundState.currentNumber : g?.current_number) || (calledList.length > 0 ? calledList[calledList.length - 1] : null);
 
-  if (roundEl && !roundEl.textContent.includes("GAME ROUND")) {
+  if (roundEl && !roundEl.textContent.includes("GAME ROUND") && !roundEl.textContent.includes("LIVE")) {
     roundEl.textContent = `GAME ROUND #${roundNum}`;
   }
   if (playersEl) playersEl.textContent = `LIVE - ${players} PLAYERS`;
@@ -1863,19 +1956,27 @@ function syncHuluWebApp(overrideNum, overrideList) {
   }
 
   if (tableGrid) {
-    let cellsHtml = "";
-    for (let r = 0; r < 15; r++) {
-      const bNum = r + 1;
-      const iNum = r + 16;
-      const nNum = r + 31;
-      const gNum = r + 46;
-      const oNum = r + 61;
-      [bNum, iNum, nNum, gNum, oNum].forEach(num => {
-        const isCalled = calledSet.has(num);
-        cellsHtml += `<div class="bingo-cell ${isCalled ? 'called' : ''}" data-num="${num}">${num}</div>`;
-      });
+    if (tableGrid.children.length !== 75) {
+      let cellsHtml = "";
+      for (let r = 0; r < 15; r++) {
+        const bNum = r + 1;
+        const iNum = r + 16;
+        const nNum = r + 31;
+        const gNum = r + 46;
+        const oNum = r + 61;
+        [bNum, iNum, nNum, gNum, oNum].forEach(num => {
+          const isCalled = calledSet.has(num);
+          cellsHtml += `<div class="bingo-cell ${isCalled ? 'called' : ''}" data-num="${num}">${num}</div>`;
+        });
+      }
+      tableGrid.innerHTML = cellsHtml;
+    } else {
+      for (let idx = 0; idx < tableGrid.children.length; idx++) {
+        const cellEl = tableGrid.children[idx];
+        const num = Number(cellEl.dataset.num || cellEl.textContent.trim());
+        cellEl.classList.toggle("called", calledSet.has(num));
+      }
     }
-    tableGrid.innerHTML = cellsHtml;
   }
 
   // Render 4-Slots Live Grid
@@ -1892,6 +1993,30 @@ let cardCountdownInterval = null;
 let cardCountdownSeconds = 60;
 let liveGameInterval = null;
 let derashAnimFrame = null;
+const liveRoundState = {
+  active: false,
+  roundId: null,
+  deck: [],
+  called: [],
+  currentNumber: null,
+  targetLimit: 45
+};
+
+function createShuffledBingoDeck() {
+  const nums = Array.from({ length: 75 }, (_, i) => i + 1);
+  for (let i = nums.length - 1; i > 0; i--) {
+    let j;
+    if (typeof window !== "undefined" && window.crypto && window.crypto.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      j = arr[0] % (i + 1);
+    } else {
+      j = Math.floor(Math.random() * (i + 1));
+    }
+    [nums[i], nums[j]] = [nums[j], nums[i]];
+  }
+  return nums;
+}
 
 function animateDerashPrize(targetAmount) {
   const selPrizeEl = $("tgCardSelPrize");
@@ -2011,8 +2136,24 @@ function startCardCountdown() {
         if (selectedCardNumbers.size > 0 && currentBal >= totalCost) {
           // Keep deposited birr intact in main balance (wana hisab)
           // Deduct 2 ETB per card in play balance (mechawecha hisab)
-          window.activeRoundCardCount = selectedCardNumbers.size;
+          const count = selectedCardNumbers.size;
+          window.activeRoundCardCount = count;
+          window.activeRoundPaid = false;
           updatePlayBalanceDisplay();
+          if (authStorage.getItem("hulu_token")) {
+            api("/join", {
+              method: "POST",
+              body: JSON.stringify({
+                cardCount: count,
+                cartelaIds: Array.from(selectedCardNumbers)
+              })
+            }).then(res => {
+              if (res && res.ok && res.wallet) {
+                window.activeRoundPaid = true;
+                updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.play_balance, res.wallet.vip_balance);
+              }
+            }).catch(() => {});
+          }
           switchToLiveGameView();
         } else {
           // If no cards were purchased or balance is insufficient, allow spectating live game smoothly
@@ -2246,6 +2387,13 @@ function updateCardSelectionTotals() {
 
 function switchToCardSelectionView() {
   hideInsufficientBalanceModal();
+  window.activeRoundPaid = false;
+  if (typeof liveRoundState !== "undefined") {
+    liveRoundState.active = false;
+    liveRoundState.called = [];
+    liveRoundState.deck = [];
+    liveRoundState.currentNumber = null;
+  }
   if (typeof winnersAutoRestartTimeout !== "undefined" && winnersAutoRestartTimeout) {
     clearTimeout(winnersAutoRestartTimeout);
     winnersAutoRestartTimeout = null;
@@ -2327,6 +2475,11 @@ function switchToLiveGameView() {
   toast("ጨዋታው በመካሄድ ላይ ነው...");
 
   // 2. After 2.2 seconds, reveal cartelas board and actively start calling balls randomly from 1 to 75
+  liveRoundState.active = true;
+  liveRoundState.called = [];
+  liveRoundState.currentNumber = null;
+  liveRoundState.deck = createShuffledBingoDeck();
+
   liveGameTransitionTimeout = setTimeout(() => {
     if (waitingView) {
       waitingView.hidden = true;
@@ -2335,37 +2488,45 @@ function switchToLiveGameView() {
       slotsGrid.style.display = "grid";
     }
     const currentRoundNum = Math.floor(233000 + Math.random() * 2000);
+    liveRoundState.roundId = currentRoundNum;
     if (roundEl) {
       roundEl.textContent = `GAME ROUND #${currentRoundNum}`;
     }
 
     if (liveGameInterval) clearInterval(liveGameInterval);
-    
-    // Pick the first ball randomly from 1 to 75
-    const allNums = Array.from({ length: 75 }, (_, i) => i + 1);
-    const firstNum = allNums[Math.floor(Math.random() * allNums.length)];
-    let liveCalled = [firstNum];
+
+    // Pick the first ball randomly from shuffled 1..75 deck
+    const firstNum = liveRoundState.deck.pop();
+    const liveCalled = firstNum ? [firstNum] : [];
+    liveRoundState.called = liveCalled;
+    liveRoundState.currentNumber = firstNum || null;
 
     bingoAnnouncer.reset();
     syncHuluWebApp(firstNum, liveCalled);
 
     // Realistic target calls for opponent to win if player does not hit Bingo first (36 - 54 calls)
     const targetCallLimit = 36 + Math.floor(Math.random() * 18);
+    liveRoundState.targetLimit = targetCallLimit;
 
     liveGameInterval = setInterval(() => {
-      // Pick random number between 1 and 75 that has NOT yet been called
-      const avail = Array.from({ length: 75 }, (_, i) => i + 1).filter(n => !liveCalled.includes(n));
-      if (avail.length === 0) {
+      if (!liveRoundState.active) {
+        clearInterval(liveGameInterval);
+        liveGameInterval = null;
+        return;
+      }
+      if (liveRoundState.deck.length === 0) {
         clearInterval(liveGameInterval);
         liveGameInterval = null;
         setTimeout(() => switchToWinnersView(false), 1500);
         return;
       }
-      const nextNum = avail[Math.floor(Math.random() * avail.length)];
+      const nextNum = liveRoundState.deck.pop();
 
-      if (!liveCalled.includes(nextNum)) {
+      if (nextNum && !liveCalled.includes(nextNum)) {
         liveCalled.push(nextNum);
       }
+      liveRoundState.called = liveCalled;
+      liveRoundState.currentNumber = nextNum;
       if (state.game) {
         state.game.current_number = nextNum;
         state.game.called_numbers = liveCalled;
@@ -2435,6 +2596,9 @@ function renderWinnersConfetti() {
 let winnersAutoRestartTimeout = null;
 
 function switchToWinnersView(isPlayerWinner = false) {
+  if (typeof liveRoundState !== "undefined") {
+    liveRoundState.active = false;
+  }
   if (liveGameInterval) {
     clearInterval(liveGameInterval);
     liveGameInterval = null;
@@ -2487,6 +2651,9 @@ function switchToWinnersView(isPlayerWinner = false) {
 }
 
 function switchToGrandWinnerView() {
+  if (typeof liveRoundState !== "undefined") {
+    liveRoundState.active = false;
+  }
   if (winnersAutoRestartTimeout) {
     clearTimeout(winnersAutoRestartTimeout);
     winnersAutoRestartTimeout = null;
@@ -2555,6 +2722,7 @@ if($("tgTotalBetBtn")) {
     // Keep deposited birr intact in main balance (ዋና ሂሳብ)
     // Deduct 2 ETB per card in play balance (መጫወቻ ሂሳብ)
     window.activeRoundCardCount = count;
+    window.activeRoundPaid = false;
     updatePlayBalanceDisplay();
 
     // Sync with backend if authenticated
@@ -2566,6 +2734,11 @@ if($("tgTotalBetBtn")) {
             cardCount: count,
             cartelaIds: Array.from(selectedCardNumbers)
           })
+        }).then(res => {
+          if (res && res.ok && res.wallet) {
+            window.activeRoundPaid = true;
+            updateAllBalanceDisplays(res.wallet.main_balance, res.wallet.play_balance, res.wallet.vip_balance);
+          }
         }).catch(() => {});
       }
     } catch (err) {

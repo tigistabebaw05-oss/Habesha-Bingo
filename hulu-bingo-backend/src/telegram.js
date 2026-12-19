@@ -119,7 +119,7 @@ class TelegramBingoService {
       params.push(`tg_user=${user.id}`);
     }
     if (view) params.push(`view=${encodeURIComponent(view)}`);
-    params.push(`v=20261204-playbal-v1`);
+    params.push(`v=20261219-callerplay-v1`);
     params.push(`t=${Date.now()}`);
     return `${baseUrl}?${params.join("&")}`;
   }
@@ -698,7 +698,7 @@ class TelegramBingoService {
     if (webAppUrl && webAppUrl.startsWith("https://")) {
       webAppUrl = webAppUrl.replace(/\/$/, "");
       const sep = webAppUrl.includes("?") ? "&" : "?";
-      webAppUrl = `${webAppUrl}${sep}v=20261204-playbal-v1&t=${Date.now()}`;
+      webAppUrl = `${webAppUrl}${sep}v=20261219-callerplay-v1&t=${Date.now()}`;
     }
     const playBtn = webAppUrl && webAppUrl.startsWith("https://")
       ? { text: "🎮 ጨዋታውን ይክፈቱ (Play)", web_app: { url: webAppUrl } }
@@ -2565,6 +2565,16 @@ class TelegramBingoService {
         [before, after, adminUserId, transactionId]
       );
       await client.query("COMMIT");
+
+      if (this.io) {
+        try {
+          this.io.to(`user:${tx.user_id}`).emit("wallet_updated", {
+            wallet: tx.wallet === "vip" ? "vip" : "play",
+            balance: after,
+            amount: depositAmount
+          });
+        } catch (_) {}
+      }
 
       // Notify player on Telegram
       this.notifyDepositApproved(tx.user_id, depositAmount, tx.method).catch(() => {});

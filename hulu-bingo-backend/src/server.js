@@ -178,6 +178,14 @@ async function init(){
     ADD COLUMN IF NOT EXISTS admin_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS payout_proof TEXT`);
   await pool.query("CREATE INDEX IF NOT EXISTS idx_transactions_type_status ON transactions(type, status)");
+  await pool.query(`
+    DO $$
+    BEGIN
+      ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_wallet_check;
+      ALTER TABLE transactions ADD CONSTRAINT transactions_wallet_check CHECK (wallet IN ('main', 'play', 'vip'));
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END $$;
+  `);
   await pool.query("INSERT INTO app_settings(key,value) VALUES ('demo_mode','false'),('demo_entry_amount','10'),('demo_min_deposit','10'),('demo_min_withdrawal','100'),('demo_number_max','600') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE app_settings.key IN ('demo_mode', 'demo_entry_amount', 'demo_min_deposit')");
   await pool.query(`
     INSERT INTO app_settings(key, value) VALUES 
@@ -721,20 +729,22 @@ app.post("/api/join",auth,async(req,res)=>{
     const ticket=randomTicket();
     if(!validTicket(ticket))throw new Error("ticket");
     let targetWallet="play";
-    const wRow=(await client.query("SELECT play_balance,main_balance FROM wallets WHERE user_id=$1",[req.user.id])).rows[0];
-    const entryCost=Number(g.entry||10);
+    const wRow=(await client.query("SELECT play_balance,main_balance FROM wallets WHERE user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
+    const reqCards=Number.parseInt(req.body.cardCount,10);
+    const entryCost=(Number.isInteger(reqCards)&&reqCards>=1&&reqCards<=4)?(reqCards*2):Number(g.entry||10);
     if(wRow&&Number(wRow.play_balance||0)>=entryCost){targetWallet="play";}
     else if(wRow&&Number(wRow.main_balance||0)>=entryCost){targetWallet="main";}
     await changeBalance(client,{userId:req.user.id,wallet:targetWallet,delta:-entryCost,type:"game_entry",method:"game",reference:"Game #"+g.id});
     await client.query("INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3)",[g.id,req.user.id,JSON.stringify(ticket)]);
     const c=(await client.query("SELECT COUNT(*)::int AS count FROM tickets WHERE game_id=$1",[g.id])).rows[0].count;
     if(c>=1)await client.query("UPDATE games SET status='running' WHERE id=$1",[g.id]);
+    const updatedWalletRow=(await client.query("SELECT main_balance,play_balance,vip_balance FROM wallets WHERE user_id=$1",[req.user.id])).rows[0]||{main_balance:"0.00",play_balance:"0.00",vip_balance:"0.00"};
     await client.query("COMMIT"); await recalc(g.id); await broadcast(g.id);
     const updatedGame = (await pool.query("SELECT * FROM games WHERE id=$1",[g.id])).rows[0];
     if(c===1 && updatedGame){
       telegramService.notifyGameStarted(g.id, g.entry, updatedGame.prize_pool, c).catch(()=>{});
     }
-    res.json({ok:true});
+    res.json({ok:true,wallet:updatedWalletRow});
   }catch(e){await client.query("ROLLBACK");
     const message=e.message==="joined"?"Already joined":e.message==="INSUFFICIENT_BALANCE"?"At least 10 ETB is required in the main wallet":"Could not join game";
     res.status(400).json({error:message});
@@ -1273,7 +1283,8 @@ app.post("/api/admin/transactions/:id/approve", auth, requireRole("ADMIN"), asyn
     if (tx.type === "deposit") {
       const depositAmount = Math.abs(Number(tx.amount));
       const wType=tx.wallet==="vip"?"vip":"play";
-      await changeBalance(client, { userId: tx.user_id, wallet: wType, delta: depositAmount, type: tx.type, status: "completed", method: tx.method, reference: tx.reference, transactionId });
+      const chRes = await changeBalance(client, { userId: tx.user_id, wallet: wType, delta: depositAmount, type: tx.type, status: "completed", method: tx.method, reference: tx.reference, transactionId });
+      io.to(`user:${tx.user_id}`).emit("wallet_updated", { wallet: wType, balance: chRes?.after, amount: depositAmount });
       telegramService.notifyDepositApproved(tx.user_id, depositAmount, tx.method).catch(() => {});
     } else if (tx.type === "withdrawal") {
       await client.query("UPDATE transactions SET status='approved', admin_id=$1, processed_at=now() WHERE id=$2", [req.user.id, transactionId]);
@@ -1750,6 +1761,12 @@ app.post("/api/owner/telegram/test", auth, requireRole("OWNER"), async (req, res
 });
 
 io.on("connection", socket => {
+  socket.on("auth_user", userId => {
+    const uid = Number(userId);
+    if (Number.isSafeInteger(uid) && uid >= 1) {
+      socket.join("user:" + uid);
+    }
+  });
   socket.on("room", async id => {
     const gameId = Number(id);
     if (!Number.isSafeInteger(gameId) || gameId < 1) return;
