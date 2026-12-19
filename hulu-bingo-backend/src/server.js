@@ -731,11 +731,14 @@ app.post("/api/join",auth,async(req,res)=>{
     let targetWallet="play";
     const wRow=(await client.query("SELECT play_balance,main_balance FROM wallets WHERE user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
     const reqCards=Number.parseInt(req.body.cardCount,10);
-    const entryCost=(Number.isInteger(reqCards)&&reqCards>=1&&reqCards<=4)?(reqCards*2):Number(g.entry||10);
+    const isWebAppCardJoin=Array.isArray(req.body.cartelaIds)&&req.body.cartelaIds.length>0;
+    const entryCost=(Number.isInteger(reqCards)&&reqCards>=1&&reqCards<=4)?(reqCards*8):Number(g.entry||10);
     if(wRow&&Number(wRow.play_balance||0)>=entryCost){targetWallet="play";}
     else if(wRow&&Number(wRow.main_balance||0)>=entryCost){targetWallet="main";}
     await changeBalance(client,{userId:req.user.id,wallet:targetWallet,delta:-entryCost,type:"game_entry",method:"game",reference:"Game #"+g.id});
-    await client.query("INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3)",[g.id,req.user.id,JSON.stringify(ticket)]);
+    if(!isWebAppCardJoin){
+      await client.query("INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3)",[g.id,req.user.id,JSON.stringify(ticket)]);
+    }
     const c=(await client.query("SELECT COUNT(*)::int AS count FROM tickets WHERE game_id=$1",[g.id])).rows[0].count;
     if(c>=1)await client.query("UPDATE games SET status='running' WHERE id=$1",[g.id]);
     const updatedWalletRow=(await client.query("SELECT main_balance,play_balance,vip_balance FROM wallets WHERE user_id=$1",[req.user.id])).rows[0]||{main_balance:"0.00",play_balance:"0.00",vip_balance:"0.00"};
@@ -1895,7 +1898,7 @@ async function callNumber() {
     const entryFee = Number(g.entry || 10);
     const fee = playerCount >= 3 ? (playerCount * 2) : 0;
     const prize = playerCount * (entryFee - (playerCount >= 3 ? 2 : 0));
-    const winner = ts.find(t => validTicket(t.numbers) && isBingo(t.numbers, next));
+    const winner = playerCount >= 2 ? ts.find(t => validTicket(t.numbers) && isBingo(t.numbers, next)) : null;
     await client.query("UPDATE games SET current_number=$1, called_numbers=$2, prize_pool=$3, platform_fee=$4 WHERE id=$5", [n, JSON.stringify(next), prize, fee, g.id]);
     
     let winnerUser = null;

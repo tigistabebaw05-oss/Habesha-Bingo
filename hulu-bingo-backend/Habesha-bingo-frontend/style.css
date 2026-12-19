@@ -2469,8 +2469,13 @@ footer {
   position: relative;
 }
 
+.slot-card-cell.called-cell {
+  background: #064e3b !important;
+  color: #ffffff !important;
+}
+
 .slot-card-cell.free-star-cell {
-  background: #ffffff;
+  background: #064e3b;
 }
 
 .star-badge-green {

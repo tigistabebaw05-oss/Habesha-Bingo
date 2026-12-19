@@ -30,7 +30,7 @@ function updatePlayBalanceDisplay() {
   const count = (typeof selectedCardNumbers !== "undefined" && selectedCardNumbers && selectedCardNumbers.size > 0)
     ? selectedCardNumbers.size
     : (window.activeRoundCardCount && window.activeRoundCardCount > 0 ? window.activeRoundCardCount : 0);
-  const playBal = Math.max(0, p - (count * 2));
+  const playBal = Math.max(0, p - (count * 8));
   if ($("tgPlayBalance")) $("tgPlayBalance").textContent = money(playBal);
 }
 window.updatePlayBalanceDisplay = updatePlayBalanceDisplay;
@@ -674,13 +674,6 @@ function connectSocket(){
       }
       state.game=g;state.called=new Set(g.called_numbers||[]);drawGame();updateHero();
       if(previousGameId!==g.id)state.socket.emit("room",g.id);
-      if(g.status === "running") {
-        const cardView = $("huluCardSelectionView");
-        const modal = $("huluBingoWebAppModal");
-        if (modal && !modal.hidden && cardView && !cardView.hidden && selectedCardNumbers.size > 0) {
-          switchToLiveGameView();
-        }
-      }
     });
     state.socket.on("finished",g=>{state.game=g;state.called=new Set(g.called_numbers||[]);drawGame();updateHero();toast(g.winner_id?"BINGO — game finished!":"Game finished")});
   };
@@ -1773,79 +1766,123 @@ function renderLiveSlotsGrid(calledSet) {
   const slotsContainer = $("tgSlotsGrid");
   if (!slotsContainer) return;
 
-  const currentCards = selectedCardNumbers.size > 0 
-    ? Array.from(selectedCardNumbers).slice(0, 4) 
+  if (!window.manualMarkedNumbers) window.manualMarkedNumbers = new Set();
+  const isManualMode = $("tgModeManual")?.classList.contains("active");
+
+  const currentCards = selectedCardNumbers.size > 0
+    ? Array.from(selectedCardNumbers).slice(0, 4)
     : [];
+  const cardsKey = currentCards.join(",");
 
-  let html = "";
-  for (let slotIdx = 0; slotIdx < 4; slotIdx++) {
-    if (slotIdx < currentCards.length) {
-      const cardId = currentCards[slotIdx];
-      const c = getCartelaByNumber(cardId);
-      let cellsHtml = "";
+  if (slotsContainer.dataset.renderedCards !== cardsKey || slotsContainer.children.length !== 4) {
+    let html = "";
+    for (let slotIdx = 0; slotIdx < 4; slotIdx++) {
+      if (slotIdx < currentCards.length) {
+        const cardId = currentCards[slotIdx];
+        const c = getCartelaByNumber(cardId);
+        let cellsHtml = "";
 
-      for (let r = 0; r < 5; r++) {
-        const cols = [
-          { val: c.b[r], isCenter: false },
-          { val: c.i[r], isCenter: false },
-          { val: c.n[r], isCenter: r === 2 },
-          { val: c.g[r], isCenter: false },
-          { val: c.o[r], isCenter: false }
-        ];
+        for (let r = 0; r < 5; r++) {
+          const cols = [
+            { val: c.b[r], isCenter: false },
+            { val: c.i[r], isCenter: false },
+            { val: c.n[r], isCenter: r === 2 },
+            { val: c.g[r], isCenter: false },
+            { val: c.o[r], isCenter: false }
+          ];
 
-        cols.forEach(item => {
-          if (item.isCenter) {
-            cellsHtml += `
-              <div class="slot-card-cell free-star-cell">
-                <span class="star-badge-green">★</span>
-              </div>
-            `;
-          } else {
-            const num = item.val;
-            const isCalled = calledSet && calledSet.has(num);
-            if (isCalled) {
+          cols.forEach(item => {
+            if (item.isCenter) {
               cellsHtml += `
-                <div class="slot-card-cell called-cell">
-                  <span class="called-ball-green">${num}</span>
+                <div class="slot-card-cell free-star-cell">
+                  <span class="star-badge-green">★</span>
                 </div>
               `;
             } else {
-              cellsHtml += `
-                <div class="slot-card-cell">${num}</div>
-              `;
+              const num = Number(item.val);
+              const isCalled = (calledSet && calledSet.has(num)) || window.manualMarkedNumbers.has(num);
+              if (isCalled) {
+                cellsHtml += `
+                  <div class="slot-card-cell called-cell" data-num="${num}">
+                    <span class="called-ball-green">${num}</span>
+                  </div>
+                `;
+              } else {
+                cellsHtml += `
+                  <div class="slot-card-cell" data-num="${num}">${num}</div>
+                `;
+              }
             }
-          }
-        });
-      }
+          });
+        }
 
-      html += `
-        <div class="slot-container active-card">
-          <div class="slot-card-header">
-            <span class="slot-card-title">AB cartela</span>
-            <span class="slot-card-badge">#${c.id}</span>
+        html += `
+          <div class="slot-container active-card">
+            <div class="slot-card-header">
+              <span class="slot-card-title">AB cartela</span>
+              <span class="slot-card-badge">#${c.id}</span>
+            </div>
+            <div class="slot-cols-header">
+              <span class="col-b">B</span>
+              <span class="col-i">I</span>
+              <span class="col-n">N</span>
+              <span class="col-g">G</span>
+              <span class="col-o">O</span>
+            </div>
+            <div class="slot-card-grid">
+              ${cellsHtml}
+            </div>
           </div>
-          <div class="slot-cols-header">
-            <span class="col-b">B</span>
-            <span class="col-i">I</span>
-            <span class="col-n">N</span>
-            <span class="col-g">G</span>
-            <span class="col-o">O</span>
+        `;
+      } else {
+        html += `
+          <div class="slot-container empty-slot">
+            <span>SLOT ${slotIdx + 1}</span>
           </div>
-          <div class="slot-card-grid">
-            ${cellsHtml}
-          </div>
-        </div>
-      `;
-    } else {
-      html += `
-        <div class="slot-container empty-slot">
-          <span>SLOT ${slotIdx + 1}</span>
-        </div>
-      `;
+        `;
+      }
     }
+
+    slotsContainer.innerHTML = html;
+    slotsContainer.dataset.renderedCards = cardsKey;
+
+    if (!slotsContainer._manualClickBound) {
+      slotsContainer._manualClickBound = true;
+      slotsContainer.addEventListener("click", (e) => {
+        const cell = e.target.closest(".slot-card-cell[data-num]");
+        if (!cell) return;
+        const num = Number(cell.dataset.num);
+        if (!num) return;
+        const liveCalledSet = new Set((liveRoundState.called || []).map(Number));
+        if (liveCalledSet.has(num) || window.manualMarkedNumbers.has(num)) {
+          window.manualMarkedNumbers.add(num);
+        } else {
+          window.manualMarkedNumbers.add(num);
+        }
+        if (!cell.classList.contains("called-cell")) {
+          cell.classList.add("called-cell");
+          cell.innerHTML = `<span class="called-ball-green">${num}</span>`;
+        }
+      });
+    }
+    return;
   }
 
-  slotsContainer.innerHTML = html;
+  // Update called cells in-place without rebuilding DOM so marked balls stay darkened cleanly
+  const cellNodes = slotsContainer.querySelectorAll(".slot-card-cell[data-num]");
+  cellNodes.forEach(cell => {
+    const num = Number(cell.dataset.num);
+    const shouldMark = (calledSet && calledSet.has(num)) || window.manualMarkedNumbers.has(num);
+    if (shouldMark) {
+      if (!cell.classList.contains("called-cell")) {
+        cell.classList.add("called-cell");
+        cell.innerHTML = `<span class="called-ball-green">${num}</span>`;
+      }
+    } else if (!isManualMode && cell.classList.contains("called-cell")) {
+      cell.classList.remove("called-cell");
+      cell.textContent = String(num);
+    }
+  });
 }
 
 function checkCartelaBingo(card, calledSet) {
@@ -1892,33 +1929,32 @@ function syncHuluWebApp(overrideNum, overrideList) {
   const hasLiveOverride = (overrideList && overrideList.length > 0);
   const useLiveState = !hasLiveOverride && typeof liveRoundState !== "undefined" && liveRoundState.active && liveRoundState.called.length > 0;
   const roundNum = (useLiveState && liveRoundState.roundId) ? liveRoundState.roundId : (g?.id || (roundEl?.textContent?.replace(/\D/g, "") || "233990"));
-  const cartelaCount = selectedCardNumbers.size;
-  const prizeVal = cartelaCount > 0 ? (cartelaCount * 16) : 4800;
-  const prize = `${prizeVal} ETB`;
-  const players = g?.players || (playersEl?.textContent?.match(/\d+/) ? playersEl.textContent.match(/\d+/)[0] : "284");
+  const players = g?.players || (playersEl?.textContent?.match(/\d+/) ? playersEl.textContent.match(/\d+/)[0] : "286");
+  const pCount = parseInt(players || "286", 10) || 286;
+  const derashVal = pCount * 8;
+  const prize = `${derashVal} ETB`;
 
-  const calledList = hasLiveOverride
+  const calledList = (hasLiveOverride
     ? overrideList
     : (useLiveState
       ? liveRoundState.called
       : ((g?.called_numbers && g.called_numbers.length > 0)
         ? g.called_numbers
-        : []));
+        : []))).map(Number).filter(n => !isNaN(n));
   const calledCount = calledList.length;
   const calledSet = new Set(calledList);
 
-  const currentNum = overrideNum || (useLiveState ? liveRoundState.currentNumber : g?.current_number) || (calledList.length > 0 ? calledList[calledList.length - 1] : null);
+  const currentNum = Number(overrideNum || (useLiveState ? liveRoundState.currentNumber : g?.current_number) || (calledList.length > 0 ? calledList[calledList.length - 1] : 0)) || null;
 
   if (roundEl && !roundEl.textContent.includes("GAME ROUND") && !roundEl.textContent.includes("LIVE")) {
     roundEl.textContent = `GAME ROUND #${roundNum}`;
   }
-  if (playersEl) playersEl.textContent = `LIVE - ${players} PLAYERS`;
+  if (playersEl) playersEl.textContent = `LIVE - ${pCount} PLAYERS`;
   if (prizeEl) prizeEl.textContent = prize;
 
-  const pCount = parseInt(players || "286", 10) || 286;
   const selPrizeEl = $("tgCardSelPrize");
   if (selPrizeEl) {
-    selPrizeEl.textContent = `${pCount * 8} ETB`;
+    selPrizeEl.textContent = prize;
   }
 
   if (currentNum && Number(currentNum) >= 1 && Number(currentNum) <= 75) {
@@ -2132,10 +2168,10 @@ function startCardCountdown() {
       const cardView = $("huluCardSelectionView");
       if (cardView && !cardView.hidden) {
         const currentBal = getPlayerPlayBalance();
-        const totalCost = selectedCardNumbers.size * 2;
+        const totalCost = selectedCardNumbers.size * 8;
         if (selectedCardNumbers.size > 0 && currentBal >= totalCost) {
           // Keep deposited birr intact in main balance (wana hisab)
-          // Deduct 2 ETB per card in play balance (mechawecha hisab)
+          // Deduct 8 ETB per card in play balance (mechawecha hisab)
           const count = selectedCardNumbers.size;
           window.activeRoundCardCount = count;
           window.activeRoundPaid = false;
@@ -2180,7 +2216,7 @@ function showInsufficientBalanceModal(currentBal, requiredCost, isVip = false) {
         </div>
         <h3 class="ib-title">Insufficient Balance</h3>
         <div class="ib-subtitle">ቀሪ ሂሳብዎ በቂ አይደለም!</div>
-        <p class="ib-desc" id="ibDesc">ካርቴላ ለመምረጥ እባክዎ መጀመሪያ ዲፖዚት ያድርጉ። እያንዳንዱ ካርቴላ 2 ETB ነው።</p>
+        <p class="ib-desc" id="ibDesc">ካርቴላ ለመምረጥ እባክዎ መጀመሪያ ዲፖዚት ያድርጉ። እያንዳንዱ ካርቴላ 8 ETB ነው።</p>
         <div class="ib-balance-row">
           <span>የእርስዎ ቀሪ ሂሳብ:</span>
           <b class="ib-curr-bal" id="ibCurrentBalance">0.00 ETB</b>
@@ -2218,7 +2254,7 @@ function showInsufficientBalanceModal(currentBal, requiredCost, isVip = false) {
     if (isVip) {
       descEl.textContent = `VIP ካርቴላ ለመምረጥ እባክዎ መጀመሪያ VIP ዲፖዚት ያድርጉ። እያንዳንዱ VIP ካርቴላ 50 ETB ነው። (የሚያስፈልገው: ${Number(requiredCost || 50).toFixed(2)} ETB)`;
     } else {
-      descEl.textContent = `ካርቴላ ለመምረጥ እባክዎ መጀመሪያ ዲፖዚት ያድርጉ። እያንዳንዱ ካርቴላ 2 ETB ነው። (የሚያስፈልገው: ${Number(requiredCost || 2).toFixed(2)} ETB)`;
+      descEl.textContent = `ካርቴላ ለመምረጥ እባክዎ መጀመሪያ ዲፖዚት ያድርጉ። እያንዳንዱ ካርቴላ 8 ETB ነው። (የሚያስፈልገው: ${Number(requiredCost || 8).toFixed(2)} ETB)`;
     }
   }
 
@@ -2312,13 +2348,13 @@ function handleCartelaSelection(cell, cardNum) {
 
   // STRICT ZERO DEPOSIT / INSUFFICIENT BALANCE GUARD: Check deposited play balance (መጫወቻ ሂሳብ)
   const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
-  const requiredCost = (selectedCardNumbers.size + 1) * 2;
-  if (currentBal < 2 || currentBal < requiredCost) {
+  const requiredCost = (selectedCardNumbers.size + 1) * 8;
+  if (currentBal < 8 || currentBal < requiredCost) {
     if (cell) cell.classList.remove("selected");
     document.querySelectorAll(`.card-cell[data-card="${cardNum}"]`).forEach(c => c.classList.remove("selected"));
     selectedCardNumbers.delete(cardNum);
     updateCardSelectionTotals();
-    showInsufficientBalanceModal(currentBal, Math.max(2, requiredCost), false);
+    showInsufficientBalanceModal(currentBal, Math.max(8, requiredCost), false);
     return;
   }
 
@@ -2338,7 +2374,7 @@ function renderCardSelectionGrid() {
   const grid = $("tgCardPickGrid");
   if (!grid) return;
   const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
-  if (currentBal < 2) {
+  if (currentBal < 8) {
     selectedCardNumbers.clear();
   }
   let html = "";
@@ -2355,12 +2391,12 @@ function renderCardSelectionGrid() {
     cell._handledAt = Date.now();
     const cardNum = Number(cell.dataset.card || cell.textContent.trim());
     const bal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
-    if (!selectedCardNumbers.has(cardNum) && (bal < 2 || bal < (selectedCardNumbers.size + 1) * 2)) {
+    if (!selectedCardNumbers.has(cardNum) && (bal < 8 || bal < (selectedCardNumbers.size + 1) * 8)) {
       if (cell) cell.classList.remove("selected");
       document.querySelectorAll(`.card-cell[data-card="${cardNum}"]`).forEach(c => c.classList.remove("selected"));
       selectedCardNumbers.delete(cardNum);
       updateCardSelectionTotals();
-      showInsufficientBalanceModal(bal, Math.max(2, (selectedCardNumbers.size + 1) * 2), false);
+      showInsufficientBalanceModal(bal, Math.max(8, (selectedCardNumbers.size + 1) * 8), false);
       return;
     }
     handleCartelaSelection(cell, cardNum);
@@ -2371,7 +2407,7 @@ function renderCardSelectionGrid() {
 
 function updateCardSelectionTotals() {
   const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
-  if (currentBal < 2 && selectedCardNumbers.size > 0) {
+  if (currentBal < 8 && selectedCardNumbers.size > 0) {
     selectedCardNumbers.clear();
     document.querySelectorAll(".card-cell.selected").forEach(c => c.classList.remove("selected"));
   }
@@ -2379,7 +2415,7 @@ function updateCardSelectionTotals() {
   const countEl = $("tgSelectedCount");
   const betEl = $("tgTotalBetAmount");
   if (countEl) countEl.textContent = count;
-  if (betEl) betEl.textContent = `${count * 2} ETB`;
+  if (betEl) betEl.textContent = `${count * 8} ETB`;
   updatePlayBalanceDisplay();
   updateDerashPrize();
   renderSelectedCartelasPreview();
@@ -2475,6 +2511,9 @@ function switchToLiveGameView() {
   toast("ጨዋታው በመካሄድ ላይ ነው...");
 
   // 2. After 2.2 seconds, reveal cartelas board and actively start calling balls randomly from 1 to 75
+  if (window.manualMarkedNumbers) window.manualMarkedNumbers.clear();
+  else window.manualMarkedNumbers = new Set();
+  if ($("tgSlotsGrid")) $("tgSlotsGrid").dataset.renderedCards = "";
   liveRoundState.active = true;
   liveRoundState.called = [];
   liveRoundState.currentNumber = null;
@@ -2620,8 +2659,9 @@ function switchToWinnersView(isPlayerWinner = false) {
   tgNavItems.forEach(id => $(id)?.classList.remove("active"));
   $("tgNavRank")?.classList.add("active");
 
-  const cartelaCount = selectedCardNumbers.size;
-  const totalPrize = cartelaCount > 0 ? (cartelaCount * 16) : 4800;
+  const playersRaw = state.game?.players || ($("tgLivePlayers")?.textContent?.match(/\d+/) ? $("tgLivePlayers").textContent.match(/\d+/)[0] : "286");
+  const pCount = parseInt(playersRaw || "286", 10) || 286;
+  const totalPrize = pCount * 8;
   const badgeEl = $("tgWinnersBadgeCount");
   const headingEl = $("tgWinnersHeading");
   const totalEl = $("tgWinnersTotal");
@@ -2631,10 +2671,9 @@ function switchToWinnersView(isPlayerWinner = false) {
   if (totalEl) totalEl.textContent = "1";
   if (shareEl) shareEl.textContent = `${totalPrize} ETB`;
 
-  if (isPlayerWinner && state.wallet) {
-    const curMain = Number(state.wallet.main_balance || 0);
-    state.wallet.main_balance = (curMain + totalPrize).toFixed(2);
-    updateAllBalanceDisplays(state.wallet.main_balance, state.wallet.play_balance, state.wallet.vip_balance);
+  // Never artificially inflate main_balance on the client; keep main_balance synced with server DB
+  if (authStorage.getItem("hulu_token")) {
+    refresh().catch(() => {});
   }
 
   renderWinnersConfetti();
@@ -2713,14 +2752,14 @@ if($("tgTotalBetBtn")) {
       return;
     }
     const count = selectedCardNumbers.size;
-    const totalBet = count * 2;
-    if (currentBal < totalBet || currentBal < 2) {
+    const totalBet = count * 8;
+    if (currentBal < totalBet || currentBal < 8) {
       showInsufficientBalanceModal(currentBal, totalBet, false);
       return;
     }
 
     // Keep deposited birr intact in main balance (ዋና ሂሳብ)
-    // Deduct 2 ETB per card in play balance (መጫወቻ ሂሳብ)
+    // Deduct 8 ETB per card in play balance (መጫወቻ ሂሳብ)
     window.activeRoundCardCount = count;
     window.activeRoundPaid = false;
     updatePlayBalanceDisplay();
@@ -2849,7 +2888,19 @@ tgNavItems.forEach(id => {
       if (id === "tgNavHome") {
         switchToCardSelectionView();
       } else if (id === "tgNavBoard") {
-        switchToLiveGameView();
+        if (typeof liveRoundState !== "undefined" && liveRoundState.active) {
+          if ($("huluCardSelectionView")) $("huluCardSelectionView").hidden = true;
+          if ($("huluLiveGameView")) $("huluLiveGameView").hidden = false;
+          if ($("huluWinnersCelebrationView")) $("huluWinnersCelebrationView").hidden = true;
+          if ($("huluGrandWinnerView")) $("huluGrandWinnerView").hidden = true;
+          if ($("huluVipRoomView")) $("huluVipRoomView").hidden = true;
+          if ($("tgTotalBetBtn")) $("tgTotalBetBtn").hidden = true;
+          if ($("tgBingoBtn")) $("tgBingoBtn").hidden = false;
+          tgNavItems.forEach(nid => $(nid)?.classList.remove("active"));
+          $("tgNavBoard")?.classList.add("active");
+        } else {
+          switchToLiveGameView();
+        }
       } else if (id === "tgNavRank") {
         switchToWinnersView();
       } else if (id === "tgNavProfile") {
@@ -3286,12 +3337,12 @@ document.addEventListener("click", (e) => {
     const cardNum = Number(cell.dataset.card || cell.textContent.trim());
     if (cardNum && !isNaN(cardNum)) {
       const currentBal = Math.max(0, Number(getPlayerPlayBalance()) || 0);
-      if (!selectedCardNumbers.has(cardNum) && (currentBal < 2 || currentBal < (selectedCardNumbers.size + 1) * 2)) {
+      if (!selectedCardNumbers.has(cardNum) && (currentBal < 8 || currentBal < (selectedCardNumbers.size + 1) * 8)) {
         if (cell) cell.classList.remove("selected");
         document.querySelectorAll(`.card-cell[data-card="${cardNum}"]`).forEach(c => c.classList.remove("selected"));
         selectedCardNumbers.delete(cardNum);
         updateCardSelectionTotals();
-        showInsufficientBalanceModal(currentBal, Math.max(2, (selectedCardNumbers.size + 1) * 2), false);
+        showInsufficientBalanceModal(currentBal, Math.max(8, (selectedCardNumbers.size + 1) * 8), false);
         return;
       }
       handleCartelaSelection(cell, cardNum);
