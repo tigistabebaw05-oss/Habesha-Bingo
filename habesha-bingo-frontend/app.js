@@ -1929,8 +1929,7 @@ function syncHuluWebApp(overrideNum, overrideList) {
   const hasLiveOverride = (overrideList && overrideList.length > 0);
   const useLiveState = !hasLiveOverride && typeof liveRoundState !== "undefined" && liveRoundState.active && liveRoundState.called.length > 0;
   const roundNum = (useLiveState && liveRoundState.roundId) ? liveRoundState.roundId : (g?.id || (roundEl?.textContent?.replace(/\D/g, "") || "233990"));
-  const players = g?.players || (playersEl?.textContent?.match(/\d+/) ? playersEl.textContent.match(/\d+/)[0] : "286");
-  const pCount = parseInt(players || "286", 10) || 286;
+  const pCount = getActivePlayerCount();
   const derashVal = pCount * 8;
   const prize = `${derashVal} ETB`;
 
@@ -2093,10 +2092,24 @@ function animateDerashPrize(targetAmount) {
   derashAnimFrame = requestAnimationFrame(step);
 }
 
+function getActivePlayerCount() {
+  const serverPlayers = Number(state.game?.players ?? 0);
+  if (Number.isFinite(serverPlayers) && serverPlayers > 0) {
+    return serverPlayers;
+  }
+  if ((typeof window.activeRoundCardCount === "number" && window.activeRoundCardCount > 0) ||
+      (typeof liveRoundState !== "undefined" && liveRoundState.active && selectedCardNumbers.size > 0)) {
+    return 1;
+  }
+  return 0;
+}
+
 function updateDerashPrize() {
-  const pCount = parseInt(state.game?.players || ($("tgLivePlayers")?.textContent?.match(/\d+/) ? $("tgLivePlayers").textContent.match(/\d+/)[0] : "286"), 10) || 286;
+  const pCount = getActivePlayerCount();
   const totalDerash = pCount * 8;
   animateDerashPrize(totalDerash);
+  const playersEl = $("tgLivePlayers");
+  if (playersEl) playersEl.textContent = `LIVE - ${pCount} PLAYERS`;
 }
 
 function getPlayerMainBalance() {
@@ -2659,8 +2672,7 @@ function switchToWinnersView(isPlayerWinner = false) {
   tgNavItems.forEach(id => $(id)?.classList.remove("active"));
   $("tgNavRank")?.classList.add("active");
 
-  const playersRaw = state.game?.players || ($("tgLivePlayers")?.textContent?.match(/\d+/) ? $("tgLivePlayers").textContent.match(/\d+/)[0] : "286");
-  const pCount = parseInt(playersRaw || "286", 10) || 286;
+  const pCount = getActivePlayerCount();
   const totalPrize = pCount * 8;
   const badgeEl = $("tgWinnersBadgeCount");
   const headingEl = $("tgWinnersHeading");

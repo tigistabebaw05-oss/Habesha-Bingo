@@ -414,10 +414,9 @@ async function publicGame(g){
   return {...g,players:p.rows[0].count,called_numbers:g.called_numbers||[]};
 }
 async function recalc(gameId){
-  const g=(await pool.query("SELECT * FROM games WHERE id=$1",[gameId])).rows[0];
   const p=Number((await pool.query("SELECT COUNT(*)::int AS count FROM tickets WHERE game_id=$1",[gameId])).rows[0].count);
-  const feePer=p>=3?2:0, poolAmount=p*(Number(g.entry)-feePer);
-  await pool.query("UPDATE games SET prize_pool=$1,platform_fee=$2 WHERE id=$3",[poolAmount,p*feePer,gameId]);
+  const poolAmount=p*8;
+  await pool.query("UPDATE games SET prize_pool=$1,platform_fee=$2 WHERE id=$3",[poolAmount,p*2,gameId]);
 }
 async function broadcast(id){
   const g=(await pool.query("SELECT * FROM games WHERE id=$1",[id])).rows[0];
@@ -710,6 +709,7 @@ app.get("/api/game",async(req,res)=>{
   res.json({game:await publicGame(g),ticket:t?.numbers||null});
 });
 app.post("/api/join",auth,async(req,res)=>{
+  const isWebAppCardJoin=Array.isArray(req.body.cartelaIds)&&req.body.cartelaIds.length>0;
   const requestedGameId=req.body.gameId?Number(req.body.gameId):null;
   let g;
   if(requestedGameId){
@@ -719,24 +719,28 @@ app.post("/api/join",auth,async(req,res)=>{
   }else{
     g=await currentGame();
   }
-  if(g.status!=="waiting")return res.status(400).json({error:"Game already started"});
+  if(!isWebAppCardJoin && g.status!=="waiting")return res.status(400).json({error:"Game already started"});
   const client=await pool.connect();
   try{
     await client.query("BEGIN");
     const lockedGame=(await client.query("SELECT * FROM games WHERE id=$1 FOR UPDATE",[g.id])).rows[0];
-    if(lockedGame.status!=="waiting")throw new Error("started");
-    if((await client.query("SELECT id FROM tickets WHERE game_id=$1 AND user_id=$2",[g.id,req.user.id])).rows[0])throw new Error("joined");
+    if(!lockedGame || (!isWebAppCardJoin && lockedGame.status!=="waiting") || !["waiting","running"].includes(lockedGame.status))throw new Error("started");
+    if(!isWebAppCardJoin && (await client.query("SELECT id FROM tickets WHERE game_id=$1 AND user_id=$2",[g.id,req.user.id])).rows[0])throw new Error("joined");
     const ticket=randomTicket();
     if(!validTicket(ticket))throw new Error("ticket");
     let targetWallet="play";
     const wRow=(await client.query("SELECT play_balance,main_balance FROM wallets WHERE user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
     const reqCards=Number.parseInt(req.body.cardCount,10);
-    const isWebAppCardJoin=Array.isArray(req.body.cartelaIds)&&req.body.cartelaIds.length>0;
     const entryCost=(Number.isInteger(reqCards)&&reqCards>=1&&reqCards<=4)?(reqCards*8):Number(g.entry||10);
     if(wRow&&Number(wRow.play_balance||0)>=entryCost){targetWallet="play";}
     else if(wRow&&Number(wRow.main_balance||0)>=entryCost){targetWallet="main";}
     await changeBalance(client,{userId:req.user.id,wallet:targetWallet,delta:-entryCost,type:"game_entry",method:"game",reference:"Game #"+g.id});
-    if(!isWebAppCardJoin){
+    if(isWebAppCardJoin){
+      await client.query(
+        "INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3) ON CONFLICT (game_id,user_id) DO UPDATE SET numbers=EXCLUDED.numbers",
+        [g.id,req.user.id,JSON.stringify({webapp:true,cartelaIds:req.body.cartelaIds.slice(0,4)})]
+      );
+    }else{
       await client.query("INSERT INTO tickets(game_id,user_id,numbers) VALUES($1,$2,$3)",[g.id,req.user.id,JSON.stringify(ticket)]);
     }
     const c=(await client.query("SELECT COUNT(*)::int AS count FROM tickets WHERE game_id=$1",[g.id])).rows[0].count;
@@ -1862,9 +1866,8 @@ async function callNumber() {
       }
 
       // If players exist, update prize pool and transition to running
-      const entryFee = Number(g.entry || 10);
-      const fee = currentTickets >= 3 ? (currentTickets * 2) : 0;
-      const prize = currentTickets * (entryFee - (currentTickets >= 3 ? 2 : 0));
+      const fee = currentTickets * 2;
+      const prize = currentTickets * 8;
       await client.query("UPDATE games SET prize_pool=$1, platform_fee=$2, status='running' WHERE id=$3", [prize, fee, g.id]);
       g.status = 'running';
       waitCycle = 0;
@@ -1895,9 +1898,8 @@ async function callNumber() {
     const n = available[crypto.randomInt(available.length)], next = [...called, n];
     const ts = (await client.query("SELECT * FROM tickets WHERE game_id=$1 ORDER BY id", [g.id])).rows;
     const playerCount = ts.length;
-    const entryFee = Number(g.entry || 10);
-    const fee = playerCount >= 3 ? (playerCount * 2) : 0;
-    const prize = playerCount * (entryFee - (playerCount >= 3 ? 2 : 0));
+    const fee = playerCount * 2;
+    const prize = playerCount * 8;
     const winner = playerCount >= 2 ? ts.find(t => validTicket(t.numbers) && isBingo(t.numbers, next)) : null;
     await client.query("UPDATE games SET current_number=$1, called_numbers=$2, prize_pool=$3, platform_fee=$4 WHERE id=$5", [n, JSON.stringify(next), prize, fee, g.id]);
     
